@@ -1,6 +1,6 @@
 # 2FA Local
 
-Web tiện ích cho tài khoản test: nhập email và secret key, lưu ngay trong trình duyệt và lấy mã TOTP. Giao diện một trang, danh sách `email | key đầy đủ | OTP`, bấm mã để copy, có sửa/hủy sửa và xác nhận xóa.
+Web tiện ích cho tài khoản test: nhập email và secret key, lưu ngay trong trình duyệt và lấy mã TOTP. Giao diện một trang, danh sách `email | key đầy đủ | OTP | thao tác | label`, bấm mã để copy, có sửa/hủy sửa và xác nhận xóa.
 
 ## Yêu cầu
 
@@ -25,10 +25,14 @@ Mở địa chỉ localhost Vite in ra. Không cần `.env`, tài khoản đăng
 
 ## Sử dụng
 
-1. Nhập một email hợp lệ và secret **Base32** rồi chọn **Thêm tài khoản**.
+1. Bấm **Thêm tài khoản** để mở popup. Nhập một email hợp lệ và secret **Base32**, thêm label tùy chọn (ví dụ `UAT · Ví chính`) rồi chọn **Thêm tài khoản**.
 2. Key hiển thị đầy đủ. Mã TOTP hiển thị theo dạng `123 456`; bấm để copy `123456`.
-3. Chọn **Sửa** để đưa tài khoản lên form, sau đó **Lưu thay đổi** hoặc **Hủy**.
-4. Chọn **Xóa** và xác nhận để bỏ tài khoản.
+3. Bấm icon **bút** để mở popup cập nhật tài khoản, sau đó **Lưu thay đổi** hoặc **Hủy**. Đóng popup bằng nút × hoặc Escape cũng hủy dữ liệu đang nhập và trả focus về nút mở.
+4. Bấm icon **thùng rác** và xác nhận để bỏ tài khoản.
+
+Mỗi tài khoản có một label nhập tay, tối đa 48 ký tự và được bỏ khoảng trắng hai đầu. Label hiển thị thành badge cuối dòng, sau icon sửa/xóa; có thể sửa hoặc xóa trong form. Label dài xuống dòng trong badge; không có tooltip khi hover. Dữ liệu cũ không có label vẫn dùng bình thường.
+
+UI Light technical có phản hồi hover/focus, highlight tài khoản đang sửa, dấu check sau khi copy thành công và cảnh báo khi mã còn tối đa 5 giây. Hiệu ứng tuân theo cài đặt giảm chuyển động của hệ điều hành.
 
 Secret được bỏ khoảng trắng, chuyển sang chữ hoa và bỏ padding Base32 hợp lệ khi lưu. Cùng email có thể có nhiều key khác nhau; cùng cặp email/key sẽ bị chặn. Tài khoản mới nằm cuối danh sách. Hỗ trợ TOTP HMAC-SHA1, 6 chữ số, chu kỳ 30 giây; chưa nhận QR, `otpauth://`, HOTP hoặc tham số OTP tùy chỉnh.
 
@@ -55,7 +59,7 @@ npm run test -- tests/app.test.ts
 
 Kiểm tra thủ công trên desktop và viewport khoảng 390px:
 
-- Thêm tài khoản, reload để kiểm tra dữ liệu/thứ tự; sửa/hủy và xóa/hủy.
+- Mở popup thêm/sửa; kiểm tra focus, Tab/Shift+Tab chỉ di chuyển trong popup, Hủy/×/Escape, lưu lỗi giữ dữ liệu và lưu thành công đóng popup. Reload kiểm tra dữ liệu/thứ tự; xóa/hủy bằng icon thùng rác.
 - Đối chiếu với authenticator cùng secret; thử copy sát lúc đổi mã và quay lại tab sau một thời gian.
 - Mở hai tab cùng origin, sửa ở một tab để thấy tab kia nạp lại và hủy form đang sửa.
 - Kiểm tra key không bị cắt, bảng cuộn ngang được; kiểm tra thao tác bàn phím.
@@ -84,7 +88,7 @@ Script deploy chỉ chạy Wrangler và **không build lại**. Sau mỗi lần 
 
 ## Dữ liệu local
 
-- Key lưu trữ: `2fa-local.accounts.v1`, payload `{ "version": 1, "accounts": [{ "id", "email", "secret" }] }`. OTP được tính theo thời gian hiện tại và không lưu vào storage.
+- Key lưu trữ: `2fa-local.accounts.v1`, payload `{ "version": 1, "accounts": [{ "id", "email", "secret", "label"? }] }`. OTP được tính theo thời gian hiện tại và không lưu vào storage.
 - Dữ liệu thuộc từng origin và hồ sơ trình duyệt. `localhost`, Worker URL và custom domain là các kho riêng, kể cả cùng máy. Các thiết bị không đồng bộ.
 - Secret lưu plaintext và hiển thị đầy đủ, phù hợp mục đích test đã chọn. Xóa dữ liệu website sẽ mất tài khoản; MVP chưa có import/export.
 - Không gửi email, secret hoặc OTP lên Cloudflare hay dịch vụ bên thứ ba. Đồng hồ thiết bị sai có thể khiến OTP sai; app không đồng bộ giờ từ server.

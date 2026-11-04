@@ -77,3 +77,33 @@ describe('versioned storage', () => {
     expect(localStorage.getItem(STORAGE_KEY)).toBe(original);
   });
 });
+
+
+describe('optional account labels', () => {
+  it('trims labels, removes blank labels and keeps legacy accounts compatible', () => {
+    expect(validateAccount({ ...first, label: '  UAT · Ví chính  ' }, [])).toEqual({
+      email: first.email, secret: first.secret, label: 'UAT · Ví chính',
+    });
+    expect(updateAccount([{ ...first, label: 'UAT' }], first.id, { ...first, label: '   ' }))
+      .toEqual([first]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, accounts: [first] }));
+    expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [first] });
+  });
+
+  it('roundtrips labels and validates length without changing duplicate rules', () => {
+    const labeled = { ...first, label: 'x'.repeat(48) };
+    saveAccounts(localStorage, [labeled]);
+    expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [labeled] });
+    expect(() => validateAccount({ ...first, label: 'x'.repeat(49) }, []))
+      .toThrow('Label tối đa 48 ký tự');
+    expect(() => addAccount([first], { ...first, label: 'Another label' }, 'new'))
+      .toThrow('đã tồn tại');
+  });
+
+  it.each([42, null, {}, 'x'.repeat(49)])('preserves corrupt label payloads: %s', (label) => {
+    const raw = JSON.stringify({ version: 1, accounts: [{ ...first, label }] });
+    localStorage.setItem(STORAGE_KEY, raw);
+    expect(loadAccounts(localStorage).ok).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+});

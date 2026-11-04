@@ -9,30 +9,38 @@ export function mountApp(root: HTMLElement): () => void {
   // This template is constant. Account values are assigned with textContent/value only.
   root.innerHTML = `
     <main>
-      <div class="eyebrow">CÔNG CỤ TEST</div>
+      <div class="eyebrow">LOCAL / AUTHENTICATOR</div>
       <header class="page-header">
         <div><h1>2FA Local<span class="accent">.</span></h1><p>Các tài khoản test, ở cùng một chỗ.</p></div>
         <span class="badge"><span class="dot"></span>Lưu trên trình duyệt</span>
       </header>
       <section class="panel" aria-label="Quản lý tài khoản 2FA">
-        <form id="account-form" novalidate autocomplete="off">
-          <div class="field"><label for="email">Email</label>
-            <input id="email" name="email" type="email" placeholder="tester@example.com" required aria-describedby="form-error" autocapitalize="none" spellcheck="false" />
-          </div>
-          <div class="field"><label for="secret">Secret key</label>
-            <input id="secret" name="secret" type="text" placeholder="Dán key 2FA vào đây" required aria-describedby="form-error" autocomplete="off" autocapitalize="none" spellcheck="false" />
-          </div>
-          <div class="form-actions"><button class="primary" type="submit">+ Thêm tài khoản</button><button class="cancel" type="button" hidden>Hủy</button></div>
-          <p id="form-error" class="error" role="alert" hidden></p>
-        </form>
+        <div class="list-header"><span class="eyebrow">ACCOUNTS</span><button id="add-account" class="primary" type="button">+ Thêm tài khoản</button></div>
         <div class="toolbar">
           <span class="count">Tài khoản <span class="count-value">/ <span id="account-count">0</span></span></span>
           <span class="timer"><span class="dot"></span><span>Đổi mã sau <span id="remaining">30</span> giây</span><span class="timer-track" aria-hidden="true"><span class="timer-fill"></span></span></span>
         </div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Danh sách tài khoản; có thể cuộn ngang trên màn hình nhỏ">
-          <table><thead><tr><th scope="col">EMAIL</th><th scope="col">KEY</th><th scope="col">MÃ OTP</th><th scope="col"><span class="sr-only">Thao tác</span></th></tr></thead><tbody></tbody></table>
+          <table><thead><tr><th scope="col">EMAIL</th><th scope="col">KEY</th><th scope="col">MÃ OTP</th><th scope="col"><span class="sr-only">Thao tác</span></th><th scope="col" class="label-heading">LABEL</th></tr></thead><tbody></tbody></table>
         </div>
       </section>
+      <dialog class="account-dialog" aria-labelledby="dialog-title">
+        <div class="dialog-header"><div><div class="eyebrow">ACCOUNT / CONFIG</div><h2 id="dialog-title">Thêm tài khoản</h2></div><button class="icon-button close-dialog" type="button" aria-label="Đóng popup"><span aria-hidden="true">×</span></button></div>
+        <form id="account-form" novalidate autocomplete="off">
+          <div class="field"><label for="email">Email</label>
+            <input id="email" name="email" type="email" placeholder="tester@example.com" required aria-describedby="dialog-error" autocapitalize="none" spellcheck="false" />
+          </div>
+          <div class="field"><label for="secret">Secret key</label>
+            <input id="secret" name="secret" type="text" placeholder="Dán key 2FA vào đây" required aria-describedby="dialog-error" autocomplete="off" autocapitalize="none" spellcheck="false" />
+          </div>
+          <div class="field"><label for="label">Label <span class="optional">· tùy chọn</span></label>
+            <input id="label" name="label" type="text" maxlength="48" placeholder="UAT · Ví chính" aria-describedby="dialog-error" />
+          </div>
+          <div class="form-actions"><button class="primary" type="submit">+ Thêm tài khoản</button><button class="cancel" type="button">Hủy</button></div>
+          <p id="dialog-error" class="error" role="alert" hidden></p>
+        </form>
+      </dialog>
+      <p id="form-error" class="error page-error" role="alert" hidden></p>
       <p id="status" class="status" role="status" aria-live="polite"></p>
       <footer><span>Bấm vào mã OTP để copy.</span><span>Dữ liệu riêng theo trình duyệt và domain.</span></footer>
     </main>`;
@@ -43,9 +51,16 @@ export function mountApp(root: HTMLElement): () => void {
     return element;
   }
 
+  const dialog = find<HTMLDialogElement>('dialog');
+  const dialogTitle = find<HTMLElement>('#dialog-title');
+  const addButton = find<HTMLButtonElement>('#add-account');
+  const closeButton = find<HTMLButtonElement>('.close-dialog');
+  const dialogError = find<HTMLParagraphElement>('#dialog-error');
   const form = find<HTMLFormElement>('form');
   const emailInput = find<HTMLInputElement>('#email');
   const secretInput = find<HTMLInputElement>('#secret');
+  const labelInput = find<HTMLInputElement>('#label');
+  const timerElement = find<HTMLSpanElement>('.timer');
   const submitButton = find<HTMLButtonElement>('[type=submit]');
   const cancelButton = find<HTMLButtonElement>('.cancel');
   const errorElement = find<HTMLParagraphElement>('#form-error');
@@ -57,6 +72,7 @@ export function mountApp(root: HTMLElement): () => void {
 
   let accounts: Account[] = [];
   let editingId: string | undefined;
+  let opener: HTMLElement | undefined;
   let readOnlyError = '';
   let revision = 0;
   let activeCounter = -1;
@@ -68,9 +84,12 @@ export function mountApp(root: HTMLElement): () => void {
     const visibleMessage = message || readOnlyError;
     errorElement.textContent = visibleMessage;
     errorElement.hidden = !visibleMessage;
+    dialogError.textContent = visibleMessage;
+    dialogError.hidden = !visibleMessage;
     status.textContent = '';
     emailInput.removeAttribute('aria-invalid');
     secretInput.removeAttribute('aria-invalid');
+    labelInput.removeAttribute('aria-invalid');
   }
 
   function announce(message: string) {
@@ -87,12 +106,19 @@ export function mountApp(root: HTMLElement): () => void {
   }
 
   function resetForm() {
+    if (dialog.open) dialog.close();
+    if (alive && opener) {
+      (opener.isConnected ? opener : addButton).focus();
+      opener = undefined;
+    }
     editingId = undefined;
     form.reset();
+    highlightEditing();
     submitButton.textContent = '+ Thêm tài khoản';
-    cancelButton.hidden = true;
+    cancelButton.hidden = false;
     emailInput.removeAttribute('aria-invalid');
     secretInput.removeAttribute('aria-invalid');
+    labelInput.removeAttribute('aria-invalid');
   }
 
   function lockWrites(message: string) {
@@ -101,6 +127,7 @@ export function mountApp(root: HTMLElement): () => void {
     copyRequest++;
     resetForm();
     submitButton.disabled = true;
+    addButton.disabled = true;
     renderAccounts();
     showError(message);
   }
@@ -146,10 +173,11 @@ export function mountApp(root: HTMLElement): () => void {
 
   function onSubmit(event: SubmitEvent) {
     event.preventDefault();
+    if (!dialog.open) return;
     const fresh = freshAccounts();
     if (!fresh) return;
     try {
-      const input = { email: emailInput.value, secret: secretInput.value };
+      const input = { email: emailInput.value, secret: secretInput.value, label: labelInput.value };
       const wasEditing = editingId !== undefined;
       const next = wasEditing
         ? updateAccount(fresh, editingId!, input)
@@ -158,7 +186,7 @@ export function mountApp(root: HTMLElement): () => void {
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Không thể lưu tài khoản.');
       if (error instanceof AccountValidationError) {
-        const field = error.field === 'email' ? emailInput : secretInput;
+        const field = error.field === 'email' ? emailInput : error.field === 'label' ? labelInput : secretInput;
         field.setAttribute('aria-invalid', 'true');
         field.focus();
       }
@@ -170,12 +198,17 @@ export function mountApp(root: HTMLElement): () => void {
     if (!fresh) return;
     const account = fresh.find((item) => item.id === id);
     if (!account) { showError('Tài khoản không còn tồn tại.'); return; }
+    opener = [...tbody.querySelectorAll<HTMLElement>('[data-action=edit]')].find((element) => element.closest<HTMLTableRowElement>('tr')?.dataset.accountId === id) ?? addButton;
     editingId = id;
     emailInput.value = account.email;
     secretInput.value = account.secret;
+    labelInput.value = account.label ?? '';
+    highlightEditing();
     submitButton.textContent = 'Lưu thay đổi';
     cancelButton.hidden = false;
     showError('');
+    dialogTitle.textContent = 'Cập nhật tài khoản';
+    if (!dialog.open) dialog.showModal();
     emailInput.focus();
   }
 
@@ -189,7 +222,8 @@ export function mountApp(root: HTMLElement): () => void {
     const latest = freshAccounts();
     if (!latest) return;
     const current = latest.find((item) => item.id === id);
-    if (!current || current.email !== account.email || current.secret !== account.secret) {
+    if (!current || current.email !== account.email || current.secret !== account.secret
+      || current.label !== account.label) {
       showError('Tài khoản đã thay đổi ở tab khác. Hãy kiểm tra lại trước khi xóa.');
       return;
     }
@@ -225,6 +259,7 @@ export function mountApp(root: HTMLElement): () => void {
     const expectedRevision = revision;
     const request = ++copyRequest;
     showError('');
+    clearCopyFeedback();
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard không được hỗ trợ.');
       // Retry once if the time step changes while Web Crypto is working.
@@ -240,6 +275,7 @@ export function mountApp(root: HTMLElement): () => void {
             refreshClock();
             showError('Mã vừa copy đã hết hạn. Hãy bấm lại để lấy mã mới.');
           } else {
+            showCopyFeedback(account.id);
             announce(`Đã copy mã OTP của ${account.email}.`);
           }
         }
@@ -253,15 +289,43 @@ export function mountApp(root: HTMLElement): () => void {
     }
   }
 
+  let copyFeedbackTimer: number | undefined;
+  let copiedButton: HTMLButtonElement | undefined;
+
+  function clearCopyFeedback() {
+    window.clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = undefined;
+    copiedButton?.classList.remove('is-copied');
+    copiedButton = undefined;
+  }
+
+  function showCopyFeedback(id: string) {
+    clearCopyFeedback();
+    copiedButton = otpButtons.get(id);
+    copiedButton?.classList.add('is-copied');
+    copyFeedbackTimer = window.setTimeout(clearCopyFeedback, 1400);
+  }
+
+  function highlightEditing() {
+    form.classList.toggle('is-editing', editingId !== undefined);
+    for (const row of tbody.querySelectorAll<HTMLTableRowElement>('tr[data-account-id]')) {
+      row.classList.toggle('is-editing', row.dataset.accountId === editingId);
+    }
+  }
+
   function renderAccounts() {
+    const focusedAction = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusedId = focusedAction?.closest<HTMLTableRowElement>('tr[data-account-id]')?.dataset.accountId;
+    const actionName = focusedAction?.dataset.action;
+    clearCopyFeedback();
     otpButtons.clear();
     tbody.replaceChildren();
     count.textContent = String(accounts.length);
     if (!accounts.length) {
       const cell = document.createElement('td');
-      cell.colSpan = 4;
+      cell.colSpan = 5;
       cell.className = 'empty';
-      cell.textContent = readOnlyError ? 'Không thể tải danh sách tài khoản.' : 'Chưa có tài khoản. Thêm email và key đầu tiên ở phía trên.';
+      cell.textContent = readOnlyError ? 'Không thể tải danh sách tài khoản.' : 'Chưa có tài khoản. Bấm Thêm tài khoản để bắt đầu.';
       const row = document.createElement('tr');
       row.append(cell);
       tbody.append(row);
@@ -292,17 +356,35 @@ export function mountApp(root: HTMLElement): () => void {
       ] as const) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'text-button';
-        button.textContent = label;
+        button.className = `icon-button${label === 'Xóa' ? ' danger' : ''}`;
+        button.dataset.action = label === 'Sửa' ? 'edit' : 'delete';
+        // Only constant SVG paths are inserted here; account values stay in text/attributes.
+        button.innerHTML = label === 'Sửa'
+          ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>'
+          : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
         button.setAttribute('aria-label', `${label} tài khoản ${account.email}`);
         button.disabled = Boolean(readOnlyError);
         button.addEventListener('click', action);
         actions.append(button);
       }
       actionCell.append(actions);
-      row.append(email, secret, otpCell, actionCell);
+      const labelCell = document.createElement('td');
+      labelCell.className = 'label-cell';
+      if (account.label) {
+        const badge = document.createElement('span');
+        badge.className = 'account-label';
+        badge.textContent = account.label;
+        labelCell.append(badge);
+      }
+      row.append(email, secret, otpCell, actionCell, labelCell);
       tbody.append(row);
     }
+    if (!dialog.open && focusedId && actionName) {
+      const replacement = [...tbody.querySelectorAll<HTMLElement>('[data-action]')].find((element) =>
+        element.dataset.action === actionName && element.closest<HTMLTableRowElement>('tr')?.dataset.accountId === focusedId);
+      (replacement ?? addButton).focus();
+    }
+    highlightEditing();
     activeCounter = -1;
     refreshClock();
   }
@@ -312,9 +394,11 @@ export function mountApp(root: HTMLElement): () => void {
     const { counter, remainingSeconds } = getTimeStep(Date.now());
     const text = String(remainingSeconds);
     if (remaining.textContent !== text) remaining.textContent = text;
+    timerElement.classList.toggle('is-urgent', remainingSeconds <= 5);
     timerFill.style.width = `${remainingSeconds / 30 * 100}%`;
     if (activeCounter === counter) return;
     activeCounter = counter;
+    clearCopyFeedback();
     for (const account of accounts) {
       const button = otpButtons.get(account.id);
       if (!button) continue;
@@ -324,7 +408,18 @@ export function mountApp(root: HTMLElement): () => void {
     }
   }
 
-  function onCancel() { resetForm(); announce('Đã hủy sửa.'); }
+  function beginAdd() {
+    if (!freshAccounts()) return;
+    resetForm();
+    opener = addButton;
+    dialogTitle.textContent = 'Thêm tài khoản';
+    showError('');
+    dialog.showModal();
+    emailInput.focus();
+  }
+
+  function onCancel() { resetForm(); announce('Đã hủy thao tác.'); }
+  function onDialogCancel(event: Event) { event.preventDefault(); onCancel(); }
 
   function onStorage(event: StorageEvent) {
     if (event.key !== STORAGE_KEY && event.key !== null) return;
@@ -335,6 +430,7 @@ export function mountApp(root: HTMLElement): () => void {
     accounts = result.accounts;
     readOnlyError = '';
     submitButton.disabled = false;
+    addButton.disabled = false;
     revision++;
     copyRequest++;
     resetForm();
@@ -345,6 +441,9 @@ export function mountApp(root: HTMLElement): () => void {
   const initial = readStorage();
   if (initial.ok) { accounts = initial.accounts; renderAccounts(); }
   else lockWrites(initial.message);
+  addButton.addEventListener('click', beginAdd);
+  closeButton.addEventListener('click', onCancel);
+  dialog.addEventListener('cancel', onDialogCancel);
   form.addEventListener('submit', onSubmit);
   cancelButton.addEventListener('click', onCancel);
   window.addEventListener('storage', onStorage);
@@ -357,6 +456,11 @@ export function mountApp(root: HTMLElement): () => void {
     revision++;
     copyRequest++;
     window.clearInterval(timer);
+    clearCopyFeedback();
+    if (dialog.open) dialog.close();
+    addButton.removeEventListener('click', beginAdd);
+    closeButton.removeEventListener('click', onCancel);
+    dialog.removeEventListener('cancel', onDialogCancel);
     form.removeEventListener('submit', onSubmit);
     cancelButton.removeEventListener('click', onCancel);
     window.removeEventListener('storage', onStorage);

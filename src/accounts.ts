@@ -1,12 +1,12 @@
 import { normalizeSecret } from './totp';
 
 export const STORAGE_KEY = '2fa-local.accounts.v1';
-export type Account = { id: string; email: string; secret: string };
-export type AccountInput = { email: string; secret: string };
+export type Account = { id: string; email: string; secret: string; label?: string };
+export type AccountInput = { email: string; secret: string; label?: string };
 export type LoadResult = { ok: true; accounts: Account[] } | { ok: false; message: string };
 
 export class AccountValidationError extends Error {
-  constructor(message: string, public readonly field: 'email' | 'secret') {
+  constructor(message: string, public readonly field: 'email' | 'secret' | 'label') {
     super(message);
     this.name = 'AccountValidationError';
   }
@@ -33,7 +33,11 @@ export function validateAccount(
     && account.email.toLowerCase() === email.toLowerCase() && account.secret === secret)) {
     throw new AccountValidationError('Tài khoản với email và key này đã tồn tại.', 'secret');
   }
-  return { email, secret };
+  const label = input.label?.trim();
+  if (label && label.length > 48) {
+    throw new AccountValidationError('Label tối đa 48 ký tự.', 'label');
+  }
+  return { email, secret, ...(label ? { label } : {}) };
 }
 
 export function addAccount(accounts: readonly Account[], input: AccountInput, id: string): Account[] {
@@ -70,9 +74,10 @@ export function loadAccounts(storage: Pick<Storage, 'getItem'>): LoadResult {
     const accounts: Account[] = [];
     for (const value of payload.accounts) {
       if (!isRecord(value) || typeof value.id !== 'string' || !value.id.trim()
-        || typeof value.email !== 'string' || typeof value.secret !== 'string') throw new Error();
+        || typeof value.email !== 'string' || typeof value.secret !== 'string'
+        || (value.label !== undefined && typeof value.label !== 'string')) throw new Error();
       if (accounts.some((account) => account.id === value.id)) throw new Error();
-      const input = validateAccount({ email: value.email, secret: value.secret }, accounts);
+      const input = validateAccount({ email: value.email, secret: value.secret, label: value.label as string | undefined }, accounts);
       accounts.push({ id: value.id, ...input });
     }
     return { ok: true, accounts };
@@ -88,7 +93,7 @@ export function saveAccounts(storage: Pick<Storage, 'setItem'>, accounts: readon
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify({
       version: 1,
-      accounts: accounts.map(({ id, email, secret }) => ({ id, email, secret })),
+      accounts: accounts.map(({ id, email, secret, label }) => ({ id, email, secret, ...(label ? { label } : {}) })),
     }));
   } catch {
     throw new Error('Không thể lưu vào localStorage. Dữ liệu chưa được thay đổi; hãy kiểm tra quyền lưu và dung lượng trình duyệt.');

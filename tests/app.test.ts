@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountApp } from '../src/app';
 import { STORAGE_KEY, loadAccounts, saveAccounts } from '../src/accounts';
 import type { Account } from '../src/accounts';
+import { decodeShareLink, encodeShareLink } from '../src/share';
 import { generateTotp } from '../src/totp';
 
 vi.mock('../src/totp', async (importOriginal) => ({
@@ -14,6 +15,7 @@ const otp = vi.mocked(generateTotp);
 let root: HTMLElement;
 let dispose: (() => void) | undefined;
 let writeText: ReturnType<typeof vi.fn>;
+let uuidCount = 0;
 
 function input(id: string): HTMLInputElement { return root.querySelector<HTMLInputElement>(`#${id}`)!; }
 function button(text: string): HTMLButtonElement {
@@ -54,7 +56,10 @@ beforeEach(() => {
   document.body.append(root);
   otp.mockReset().mockImplementation(async (_secret, now) => String(Math.floor(now / 30_000)).padStart(6, '0'));
   writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal('crypto', { randomUUID: () => '11111111-1111-4111-8111-111111111111' });
+  uuidCount = 0;
+  vi.stubGlobal('crypto', {
+    randomUUID: () => `11111111-1111-4111-8111-${String(++uuidCount).padStart(12, '0')}`,
+  });
   vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
   vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
@@ -445,5 +450,204 @@ describe('account modal', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, storageArea: localStorage }));
     expect(root.querySelector<HTMLButtonElement>('#add-account')!.disabled).toBe(true);
     expect(root.querySelector<HTMLElement>('#form-error')!.hidden).toBe(false);
+  });
+});
+
+describe('share dialog and import', () => {
+  const importedJson = (list: unknown[]) => JSON.stringify({ app: '2fa-local', version: 1, accounts: list });
+  const share = () => root.querySelector<HTMLDialogElement>('.share-dialog')!;
+  const shareText = () => root.querySelector<HTMLTextAreaElement>('#import-text')!;
+  const shareMessage = () => root.querySelector<HTMLParagraphElement>('#share-message')!;
+  const shareControl = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
+  const previewCount = () => root.querySelector<HTMLParagraphElement>('#link-preview-count')!;
+
+  it('opens the dialog and only enables export when accounts exist', () => {
+    mount();
+    button('Chia sẻ').click();
+    expect(share().open).toBe(true);
+    for (const id of ['#download-export', '#copy-export', '#copy-link']) {
+      expect(shareControl<HTMLButtonElement>(id).disabled).toBe(true);
+    }
+    expect(shareControl<HTMLButtonElement>('#apply-text').disabled).toBe(false);
+    dispose!();
+    mount([account]);
+    button('Chia sẻ').click();
+    expect(shareControl<HTMLButtonElement>('#copy-link').disabled).toBe(false);
+    shareControl<HTMLButtonElement>('.close-share').click();
+    expect(share().open).toBe(false);
+  });
+
+  it('copies the JSON export and a decodable share link', async () => {
+    mount([account]);
+    button('Chia sẻ').click();
+    button('Copy JSON').click();
+    await settle();
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('"email": "tester@example.com"'));
+    expect(shareMessage().textContent).toContain('Đã copy JSON');
+
+    button('Copy link chia sẻ').click();
+    await settle();
+    const link = writeText.mock.calls.at(-1)![0] as string;
+    expect(link).toContain('#import=');
+    expect(shareMessage().textContent).toContain('Đã copy link');
+    await expect(decodeShareLink(link.slice(link.indexOf('#')))).resolves.toMatchObject({
+      ok: true, value: { entries: [{ email: account.email, secret: account.secret }] },
+    });
+  });
+
+  it('downloads the export file and revokes the object url', () => {
+    const createObjectURL = vi.fn(() => 'blob:test');
+    const revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+    mount([account]);
+    button('Chia sẻ').click();
+    button('Tải file JSON').click();
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(shareMessage().textContent).toContain('Đã tải file');
+    vi.runOnlyPendingTimers();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test');
+  });
+
+  it('reports clipboard failures without claiming success', async () => {
+    mount([account]);
+    button('Chia sẻ').click();
+    writeText.mockRejectedValueOnce(new Error('Denied'));
+    button('Copy JSON').click();
+    await settle();
+    expect(shareMessage().textContent).toContain('Không thể copy');
+    expect(shareMessage().classList.contains('is-error')).toBe(true);
+  });
+
+  it('merges pasted data once and reports added, duplicate and invalid counts', async () => {
+    mount([account]);
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    button('Chia sẻ').click();
+    shareText().value = importedJson([
+      { email: account.email, secret: account.secret },
+      { email: 'new@example.com', secret: 'MY' },
+      { email: 'broken', secret: 'MY' },
+    ]);
+    button('Nhập từ nội dung').click();
+    await settle();
+    expect(shareMessage().textContent).toContain('thêm 1');
+    expect(shareMessage().textContent).toContain('bỏ qua 1 trùng');
+    expect(shareMessage().textContent).toContain('1 dòng lỗi');
+    expect(write).toHaveBeenCalledTimes(1);
+    const stored = loadAccounts(localStorage);
+    expect(stored.ok && stored.accounts.map((item) => [item.email, item.secret]))
+      .toEqual([[account.email, account.secret], ['new@example.com', 'MY']]);
+  });
+
+  it('keeps storage untouched when pasted content is invalid', async () => {
+    mount([account]);
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    button('Chia sẻ').click();
+    shareText().value = '{broken';
+    button('Nhập từ nội dung').click();
+    await settle();
+    expect(shareMessage().textContent).toContain('JSON');
+    expect(shareMessage().classList.contains('is-error')).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    expect(root.querySelectorAll('tr[data-account-id]')).toHaveLength(1);
+  });
+
+  it('imports a chosen JSON file and resets the file input', async () => {
+    mount([account]);
+    button('Chia sẻ').click();
+    const file = new File([importedJson([{ email: 'file@example.com', secret: 'MY' }])], 'data.json', { type: 'application/json' });
+    const input = shareControl<HTMLInputElement>('#import-file');
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    input.dispatchEvent(new Event('change'));
+    await settle();
+    expect(root.querySelector('tbody')!.textContent).toContain('file@example.com');
+    expect(input.value).toBe('');
+  });
+
+  it('blocks import actions while storage is locked', () => {
+    localStorage.setItem(STORAGE_KEY, '{broken');
+    mount();
+    button('Chia sẻ').click();
+    expect(shareControl<HTMLButtonElement>('#apply-text').disabled).toBe(true);
+    expect(shareControl<HTMLInputElement>('#import-file').disabled).toBe(true);
+    expect(shareControl<HTMLButtonElement>('#copy-link').disabled).toBe(true);
+  });
+
+  it('previews a shared link without writing and imports only after confirmation', async () => {
+    const link = await encodeShareLink('', [account, { id: 'b', email: 'other@example.com', secret: 'MY' }]);
+    if (!link.ok) throw new Error(link.message);
+    window.location.hash = link.url.slice(link.url.indexOf('#'));
+    mount();
+    await settle();
+    expect(window.location.hash).toBe('');
+    expect(share().open).toBe(true);
+    expect(previewCount().textContent).toContain('thêm 2');
+    expect(document.activeElement).toBe(shareControl<HTMLButtonElement>('#apply-link'));
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    button('Nhập từ link').click();
+    await settle();
+    expect(root.querySelectorAll('tr[data-account-id]')).toHaveLength(2);
+    expect(root.querySelector('#link-preview')!.hasAttribute('hidden')).toBe(true);
+    expect(shareMessage().textContent).toContain('thêm 2');
+    expect(window.location.hash).toBe('');
+  });
+
+  it('discards a shared link when the user skips it', async () => {
+    const link = await encodeShareLink('', [account]);
+    if (!link.ok) throw new Error(link.message);
+    window.location.hash = link.url.slice(link.url.indexOf('#'));
+    mount();
+    await settle();
+    button('Bỏ qua').click();
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(root.querySelector('#link-preview')!.hasAttribute('hidden')).toBe(true);
+    expect(shareMessage().textContent).toContain('Đã bỏ qua');
+  });
+
+  it('reacts to a link opened in an already mounted tab', async () => {
+    mount();
+    const link = await encodeShareLink('', [account]);
+    if (!link.ok) throw new Error(link.message);
+    window.location.hash = link.url.slice(link.url.indexOf('#'));
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await settle();
+    expect(share().open).toBe(true);
+    expect(window.location.hash).toBe('');
+    button('Nhập từ link').click();
+    await settle();
+    expect(root.querySelectorAll('tr[data-account-id]')).toHaveLength(1);
+  });
+
+  it('renders imported labels as text instead of markup', async () => {
+    mount();
+    button('Chia sẻ').click();
+    shareText().value = importedJson([{ email: 'x@example.com', secret: 'MY', label: '<img src=x onerror=alert(1)>' }]);
+    button('Nhập từ nội dung').click();
+    await settle();
+    expect(root.querySelector('.account-label')!.textContent).toBe('<img src=x onerror=alert(1)>');
+    expect(root.querySelector('tbody img')).toBeNull();
+  });
+
+  it('keeps pasted JSON on the JSON path even when a label contains import=', async () => {
+    mount();
+    button('Chia sẻ').click();
+    shareText().value = importedJson([{ email: 'label@example.com', secret: 'MY', label: 'see import=1j.abc' }]);
+    button('Nhập từ nội dung').click();
+    await settle();
+    expect(root.querySelectorAll('tr[data-account-id]')).toHaveLength(1);
+    expect(root.querySelector('.account-label')!.textContent).toBe('see import=1j.abc');
+  });
+
+  it('imports from a pasted https share link', async () => {
+    const link = await encodeShareLink('https://2fa.example.com/', [account]);
+    if (!link.ok) throw new Error(link.message);
+    mount();
+    button('Chia sẻ').click();
+    shareText().value = link.url;
+    button('Nhập từ nội dung').click();
+    await settle();
+    expect(root.querySelectorAll('tr[data-account-id]')).toHaveLength(1);
+    expect(shareMessage().textContent).toContain('thêm 1');
   });
 });

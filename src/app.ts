@@ -2,7 +2,12 @@ import {
   AccountValidationError, STORAGE_KEY, addAccount, loadAccounts,
   removeAccount, saveAccounts, updateAccount,
 } from './accounts';
-import type { Account, LoadResult } from './accounts';
+import type { Account, AccountInput, LoadResult } from './accounts';
+import {
+  MAX_IMPORT_BYTES, SHARE_PARAM, buildShareBaseUrl, decodeShareLink, encodeShareLink,
+  mergeAccounts, parseImportText, serializeExport,
+} from './share';
+import type { ParsedImport, Result } from './share';
 import { formatOtp, generateTotp, getTimeStep } from './totp';
 
 export function mountApp(root: HTMLElement): () => void {
@@ -15,7 +20,7 @@ export function mountApp(root: HTMLElement): () => void {
         <span class="badge"><span class="dot"></span>Lưu trên trình duyệt</span>
       </header>
       <section class="panel" aria-label="Quản lý tài khoản 2FA">
-        <div class="list-header"><span class="eyebrow">ACCOUNTS</span><button id="add-account" class="primary" type="button">+ Thêm tài khoản</button></div>
+        <div class="list-header"><span class="eyebrow">ACCOUNTS</span><div class="list-actions"><button id="open-share" class="secondary" type="button">Chia sẻ</button><button id="add-account" class="primary" type="button">+ Thêm tài khoản</button></div></div>
         <div class="toolbar">
           <span class="count">Tài khoản <span class="count-value">/ <span id="account-count">0</span></span></span>
           <span class="timer"><span class="dot"></span><span>Đổi mã sau <span id="remaining">30</span> giây</span><span class="timer-track" aria-hidden="true"><span class="timer-fill"></span></span></span>
@@ -43,6 +48,30 @@ export function mountApp(root: HTMLElement): () => void {
       <p id="form-error" class="error page-error" role="alert" hidden></p>
       <p id="status" class="status" role="status" aria-live="polite"></p>
       <footer><span>Bấm vào mã OTP để copy.</span><span>Dữ liệu riêng theo trình duyệt và domain.</span></footer>
+      <dialog class="share-dialog" aria-labelledby="share-title">
+        <div class="dialog-header"><div><div class="eyebrow">DATA / TRANSFER</div><h2 id="share-title">Chia sẻ dữ liệu</h2></div><button class="icon-button close-share" type="button" aria-label="Đóng popup chia sẻ"><span aria-hidden="true">×</span></button></div>
+        <div class="share-body">
+          <p class="share-warning">File và link chia sẻ chứa secret dạng plaintext. Chỉ gửi cho người tin cậy và không đăng công khai.</p>
+          <section class="share-section" aria-labelledby="share-export-title">
+            <h3 id="share-export-title">Xuất</h3>
+            <div class="share-actions"><button id="download-export" class="secondary" type="button">Tải file JSON</button><button id="copy-export" class="secondary" type="button">Copy JSON</button><button id="copy-link" class="primary" type="button">Copy link chia sẻ</button></div>
+          </section>
+          <section class="share-section" aria-labelledby="share-import-title">
+            <h3 id="share-import-title">Nhập</h3>
+            <label for="import-text">Dán JSON hoặc link chia sẻ</label>
+            <textarea id="import-text" rows="4" spellcheck="false" placeholder='{"app":"2fa-local","version":1,"accounts":[{"email":"...","secret":"..."}]}'></textarea>
+            <div class="share-actions"><button id="apply-text" class="primary" type="button">Nhập từ nội dung</button></div>
+            <label for="import-file">Hoặc chọn file JSON</label>
+            <input id="import-file" type="file" accept="application/json,.json" />
+          </section>
+          <section id="link-preview" class="share-section share-preview" hidden aria-labelledby="link-preview-title">
+            <h3 id="link-preview-title">Dữ liệu từ link</h3>
+            <p id="link-preview-count"></p>
+            <div class="share-actions"><button id="apply-link" class="primary" type="button">Nhập từ link</button><button id="dismiss-link" class="secondary" type="button">Bỏ qua</button></div>
+          </section>
+          <p id="share-message" class="share-message" role="status" aria-live="polite"></p>
+        </div>
+      </dialog>
     </main>`;
 
   function find<T extends Element>(selector: string): T {
@@ -69,6 +98,20 @@ export function mountApp(root: HTMLElement): () => void {
   const count = find<HTMLSpanElement>('#account-count');
   const remaining = find<HTMLSpanElement>('#remaining');
   const timerFill = find<HTMLSpanElement>('.timer-fill');
+  const shareButton = find<HTMLButtonElement>('#open-share');
+  const shareDialog = find<HTMLDialogElement>('.share-dialog');
+  const closeShareButton = find<HTMLButtonElement>('.close-share');
+  const downloadExportButton = find<HTMLButtonElement>('#download-export');
+  const copyExportButton = find<HTMLButtonElement>('#copy-export');
+  const copyLinkButton = find<HTMLButtonElement>('#copy-link');
+  const applyTextButton = find<HTMLButtonElement>('#apply-text');
+  const importText = find<HTMLTextAreaElement>('#import-text');
+  const importFile = find<HTMLInputElement>('#import-file');
+  const linkPreview = find<HTMLElement>('#link-preview');
+  const linkPreviewCount = find<HTMLParagraphElement>('#link-preview-count');
+  const applyLinkButton = find<HTMLButtonElement>('#apply-link');
+  const dismissLinkButton = find<HTMLButtonElement>('#dismiss-link');
+  const shareMessage = find<HTMLParagraphElement>('#share-message');
 
   let accounts: Account[] = [];
   let editingId: string | undefined;
@@ -78,6 +121,9 @@ export function mountApp(root: HTMLElement): () => void {
   let activeCounter = -1;
   let alive = true;
   let copyRequest = 0;
+  let shareOpener: HTMLElement | undefined;
+  let pendingImport: AccountInput[] | null = null;
+  let pendingMalformed = 0;
   const otpButtons = new Map<string, HTMLButtonElement>();
 
   function showError(message: string) {
@@ -156,12 +202,12 @@ export function mountApp(root: HTMLElement): () => void {
     return result.accounts;
   }
 
-  function commit(next: Account[], message: string, resetDraft = true) {
+  function commit(next: Account[], message: string, resetDraft = true): boolean {
     try {
       saveAccounts(window.localStorage, next);
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Không thể lưu tài khoản.');
-      return;
+      return false;
     }
     accounts = next;
     revision++;
@@ -169,6 +215,7 @@ export function mountApp(root: HTMLElement): () => void {
     if (resetDraft) resetForm();
     renderAccounts();
     announce(message);
+    return true;
   }
 
   function onSubmit(event: SubmitEvent) {
@@ -385,6 +432,7 @@ export function mountApp(root: HTMLElement): () => void {
       (replacement ?? addButton).focus();
     }
     highlightEditing();
+    updateShareAvailability();
     activeCounter = -1;
     refreshClock();
   }
@@ -435,7 +483,263 @@ export function mountApp(root: HTMLElement): () => void {
     copyRequest++;
     resetForm();
     renderAccounts();
+    if (pendingImport) previewLinkImport(pendingImport, pendingMalformed);
     announce('Dữ liệu đã cập nhật từ tab khác. Mọi thay đổi đang sửa đã được hủy.');
+  }
+
+  function setShareMessage(message: string, isError = false) {
+    shareMessage.textContent = message;
+    shareMessage.classList.toggle('is-error', isError);
+  }
+
+  function updateShareAvailability() {
+    const blocked = Boolean(readOnlyError);
+    for (const exportButton of [downloadExportButton, copyExportButton, copyLinkButton]) {
+      exportButton.disabled = blocked || accounts.length === 0;
+    }
+    applyTextButton.disabled = blocked;
+    importFile.disabled = blocked;
+    applyLinkButton.disabled = blocked || pendingImport === null;
+  }
+
+  function openShareDialog(trigger: HTMLElement) {
+    if (dialog.open) resetForm();
+    shareOpener = trigger;
+    updateShareAvailability();
+    if (!shareDialog.open) shareDialog.showModal();
+  }
+
+  function hideLinkPreview() {
+    pendingImport = null;
+    pendingMalformed = 0;
+    linkPreview.hidden = true;
+    linkPreviewCount.textContent = '';
+    updateShareAvailability();
+  }
+
+  function closeShareDialog() {
+    if (shareDialog.open) shareDialog.close();
+    importText.value = '';
+    setShareMessage('');
+    hideLinkPreview();
+    const target = shareOpener;
+    shareOpener = undefined;
+    if (alive && target) (target.isConnected ? target : shareButton).focus();
+  }
+
+  function beginShare() {
+    openShareDialog(shareButton);
+    importText.value = '';
+    setShareMessage('');
+    hideLinkPreview();
+  }
+
+  async function writeClipboard(text: string): Promise<boolean> {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard không được hỗ trợ.');
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function onCopyExport() {
+    const ok = await writeClipboard(serializeExport(accounts));
+    if (!alive) return;
+    if (ok) setShareMessage('Đã copy JSON. Nội dung chứa secret, hãy giữ cẩn thận.');
+    else setShareMessage('Không thể copy JSON. Hãy kiểm tra quyền clipboard, mở trang qua HTTPS và thử lại.', true);
+  }
+
+  async function onCopyShareLink() {
+    const result = await encodeShareLink(buildShareBaseUrl(window.location), accounts);
+    if (!alive) return;
+    if (!result.ok) { setShareMessage(result.message, true); return; }
+    const copied = await writeClipboard(result.url);
+    if (!alive) return;
+    if (!copied) {
+      setShareMessage('Không thể copy link chia sẻ. Hãy kiểm tra quyền clipboard và thử lại.', true);
+      return;
+    }
+    setShareMessage(result.warning
+      ? `Đã copy link (${result.url.length} ký tự). ${result.warning}`
+      : `Đã copy link chia sẻ (${result.url.length} ký tự).`);
+  }
+
+  function revokeObjectUrl(url: string) {
+    if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+  }
+
+  function onDownloadExport() {
+    let url: string | undefined;
+    try {
+      const blob = new Blob([serializeExport(accounts)], { type: 'application/json' });
+      url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `2fa-local-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.rel = 'noopener';
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setShareMessage('Đã tải file JSON. File chứa secret, hãy giữ cẩn thận.');
+      const pendingUrl = url;
+      window.setTimeout(() => revokeObjectUrl(pendingUrl), 0);
+    } catch {
+      if (url) revokeObjectUrl(url);
+      setShareMessage('Không thể tạo file trên trình duyệt này. Hãy dùng Copy JSON.', true);
+    }
+  }
+
+  function importEntries(entries: readonly AccountInput[], malformed: number): boolean {
+    const fresh = freshAccounts();
+    if (!fresh) {
+      setShareMessage(readOnlyError || 'Dữ liệu vừa thay đổi ở tab khác. Hãy bấm Nhập lại.', true);
+      updateShareAvailability();
+      return false;
+    }
+    const result = mergeAccounts(fresh, entries);
+    if (!result.ok) { setShareMessage(result.message, true); return false; }
+    const { added, duplicates, invalid } = result.value;
+    const invalidTotal = invalid + malformed;
+    if (added > 0 && !commit(result.value.accounts, `Đã nhập ${added} tài khoản.`, false)) {
+      setShareMessage('Không thể lưu dữ liệu nhập. Hãy kiểm tra quyền lưu và dung lượng trình duyệt.', true);
+      return false;
+    }
+    const parts = [];
+    if (added > 0) parts.push(`thêm ${added}`);
+    parts.push(`bỏ qua ${duplicates} trùng`);
+    if (invalidTotal > 0) parts.push(`${invalidTotal} dòng lỗi`);
+    setShareMessage(added > 0 ? `Đã nhập: ${parts.join(' · ')}.` : `Không có tài khoản mới: ${parts.join(' · ')}.`);
+    hideLinkPreview();
+    updateShareAvailability();
+    return true;
+  }
+
+  function applyImportResult(result: Result<ParsedImport>) {
+    if (!result.ok) { setShareMessage(result.message, true); return; }
+    importEntries(result.value.entries, result.value.malformed);
+  }
+
+  function shareHashFrom(text: string): string | null {
+    if (text.startsWith(`#${SHARE_PARAM}=`) || text.startsWith(`${SHARE_PARAM}=`)) return text;
+    if (!/^https?:\/\//i.test(text)) return null;
+    const index = text.indexOf(`#${SHARE_PARAM}=`);
+    return index >= 0 ? text.slice(index) : null;
+  }
+
+  async function importFromText(raw: string) {
+    const text = raw.trim();
+    if (!text) { setShareMessage('Hãy dán JSON hoặc link chia sẻ trước.', true); return; }
+    const hash = shareHashFrom(text);
+    if (hash) {
+      const result = await decodeShareLink(hash);
+      if (!alive) return;
+      applyImportResult(result);
+      return;
+    }
+    applyImportResult(parseImportText(text));
+  }
+
+  function readFileText(file: File): Promise<string> {
+    if (typeof file.text === 'function') return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Không đọc được file đã chọn.'));
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.readAsText(file);
+    });
+  }
+
+  async function onFileChange() {
+    const file = importFile.files?.[0];
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      importFile.value = '';
+      setShareMessage('File quá lớn (tối đa 256 KB).', true);
+      return;
+    }
+    try {
+      await importFromText(await readFileText(file));
+    } catch (error) {
+      if (alive) setShareMessage(error instanceof Error ? error.message : 'Không đọc được file đã chọn.', true);
+    } finally {
+      importFile.value = '';
+    }
+  }
+
+  function previewLinkImport(entries: readonly AccountInput[], malformed: number) {
+    pendingImport = [...entries];
+    pendingMalformed = malformed;
+    let counter = 0;
+    const result = mergeAccounts(accounts, entries, () => `preview-${++counter}`);
+    if (!result.ok) {
+      linkPreviewCount.textContent = result.message;
+    } else {
+      const { added, duplicates, invalid } = result.value;
+      const parts = [`thêm ${added}`, `bỏ qua ${duplicates} trùng`];
+      const invalidTotal = invalid + malformed;
+      if (invalidTotal > 0) parts.push(`${invalidTotal} dòng lỗi`);
+      linkPreviewCount.textContent = `Link chứa ${entries.length + malformed} tài khoản · ${parts.join(' · ')}.`;
+    }
+    linkPreview.hidden = false;
+    updateShareAvailability();
+  }
+
+  function clearShareHash() {
+    if (!window.location.hash) return;
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    } catch { /* history có thể bị chặn; dữ liệu đã được đọc vào bộ nhớ. */ }
+  }
+
+  async function checkShareHash() {
+    const hash = window.location.hash;
+    if (!hash.startsWith(`#${SHARE_PARAM}=`)) return;
+    // Strip the secret from the address bar immediately; the payload stays in memory.
+    clearShareHash();
+    const result = await decodeShareLink(hash);
+    if (!alive) return;
+    openShareDialog(shareButton);
+    if (!result.ok) { setShareMessage(result.message, true); return; }
+    previewLinkImport(result.value.entries, result.value.malformed);
+    setShareMessage('Kiểm tra số lượng rồi chọn Nhập từ link để thêm vào trình duyệt này.');
+    applyLinkButton.focus();
+  }
+
+  function onApplyLink() {
+    if (!pendingImport) { setShareMessage('Không còn dữ liệu từ link để nhập.', true); return; }
+    importEntries(pendingImport, pendingMalformed);
+  }
+
+  function onDismissLink() {
+    hideLinkPreview();
+    setShareMessage('Đã bỏ qua dữ liệu từ link.');
+  }
+
+  function onShareCancel(event: Event) {
+    event.preventDefault();
+    closeShareDialog();
+  }
+
+  function onHashChange() {
+    void checkShareHash();
+  }
+
+  function onCopyExportClick() {
+    void onCopyExport();
+  }
+
+  function onCopyShareLinkClick() {
+    void onCopyShareLink();
+  }
+
+  function onApplyText() {
+    void importFromText(importText.value);
+  }
+
+  function onFileInputChange() {
+    void onFileChange();
   }
 
   const initial = readStorage();
@@ -449,7 +753,19 @@ export function mountApp(root: HTMLElement): () => void {
   window.addEventListener('storage', onStorage);
   window.addEventListener('focus', refreshClock);
   document.addEventListener('visibilitychange', refreshClock);
+  shareButton.addEventListener('click', beginShare);
+  closeShareButton.addEventListener('click', closeShareDialog);
+  shareDialog.addEventListener('cancel', onShareCancel);
+  downloadExportButton.addEventListener('click', onDownloadExport);
+  copyExportButton.addEventListener('click', onCopyExportClick);
+  copyLinkButton.addEventListener('click', onCopyShareLinkClick);
+  applyTextButton.addEventListener('click', onApplyText);
+  importFile.addEventListener('change', onFileInputChange);
+  applyLinkButton.addEventListener('click', onApplyLink);
+  dismissLinkButton.addEventListener('click', onDismissLink);
+  window.addEventListener('hashchange', onHashChange);
   const timer = window.setInterval(refreshClock, 250);
+  void checkShareHash();
 
   return () => {
     alive = false;
@@ -458,11 +774,23 @@ export function mountApp(root: HTMLElement): () => void {
     window.clearInterval(timer);
     clearCopyFeedback();
     if (dialog.open) dialog.close();
+    if (shareDialog.open) shareDialog.close();
     addButton.removeEventListener('click', beginAdd);
     closeButton.removeEventListener('click', onCancel);
     dialog.removeEventListener('cancel', onDialogCancel);
     form.removeEventListener('submit', onSubmit);
     cancelButton.removeEventListener('click', onCancel);
+    shareButton.removeEventListener('click', beginShare);
+    closeShareButton.removeEventListener('click', closeShareDialog);
+    shareDialog.removeEventListener('cancel', onShareCancel);
+    downloadExportButton.removeEventListener('click', onDownloadExport);
+    copyExportButton.removeEventListener('click', onCopyExportClick);
+    copyLinkButton.removeEventListener('click', onCopyShareLinkClick);
+    applyTextButton.removeEventListener('click', onApplyText);
+    importFile.removeEventListener('change', onFileInputChange);
+    applyLinkButton.removeEventListener('click', onApplyLink);
+    dismissLinkButton.removeEventListener('click', onDismissLink);
+    window.removeEventListener('hashchange', onHashChange);
     window.removeEventListener('storage', onStorage);
     window.removeEventListener('focus', refreshClock);
     document.removeEventListener('visibilitychange', refreshClock);

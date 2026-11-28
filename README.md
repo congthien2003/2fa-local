@@ -36,9 +36,33 @@ UI Light technical có phản hồi hover/focus, highlight tài khoản đang s�
 
 Secret được bỏ khoảng trắng, chuyển sang chữ hoa và bỏ padding Base32 hợp lệ khi lưu. Cùng email có thể có nhiều key khác nhau; cùng cặp email/key sẽ bị chặn. Tài khoản mới nằm cuối danh sách. Hỗ trợ TOTP HMAC-SHA1, 6 chữ số, chu kỳ 30 giây; chưa nhận QR, `otpauth://`, HOTP hoặc tham số OTP tùy chỉnh.
 
+## Nhập, xuất và chia sẻ
+
+Bấm **Chia sẻ** ở đầu danh sách để mở popup dữ liệu:
+
+- **Tải file JSON** tạo file `2fa-local-YYYY-MM-DD.json`; **Copy JSON** copy cùng nội dung vào clipboard.
+- **Copy link chia sẻ** tạo link dạng `…/#import=…` để mở trên máy khác.
+- **Nhập** từ file JSON, từ nội dung dán vào ô văn bản, hoặc từ link chia sẻ (dán link vào ô rồi chọn **Nhập từ nội dung**).
+
+File JSON dùng schema riêng, không có `id` của trình duyệt: `{ "app": "2fa-local", "version": 1, "exportedAt": "…", "accounts": [{ "email", "secret", "label"? }] }`. Payload dán vào cũng chấp nhận bản backup thô của storage (có `id`); `id` luôn bị bỏ qua và tài khoản nhập được sinh `id` mới.
+
+Quy tắc nhập:
+
+- Luôn **merge**: tài khoản mới được thêm vào cuối danh sách, dữ liệu đang có không bị xóa hay ghi đè. Không có chế độ thay thế toàn bộ.
+- Trùng được xác định theo email (không phân biệt hoa thường, đã trim) và secret đã chuẩn hóa; trùng với dữ liệu hiện có hoặc trùng ngay trong file đều bị bỏ qua và đếm riêng.
+- Cùng email nhưng secret khác được coi là tài khoản mới, đúng như quy tắc thêm tay.
+- Dòng lỗi (email sai, secret không phải Base32) bị bỏ qua và đếm; một file lỗi vài dòng vẫn nhập được các dòng còn lại.
+- Label dài hơn 48 ký tự bị cắt còn 48 ký tự khi nhập.
+- Giới hạn: 256 KB và 200 tài khoản mỗi lần nhập, tối đa 500 tài khoản trên mỗi trình duyệt, payload link tối đa 6000 ký tự. Vượt giới hạn thì báo lỗi và không ghi gì.
+- Mọi thao tác ghi đều đọc lại storage trước khi merge; nếu storage đang lỗi hoặc bị khóa thì nhập bị chặn và dữ liệu gốc được giữ nguyên.
+
+Link chia sẻ: phần dữ liệu nằm trong URL fragment (`#import=…`) nên **không được gửi lên Cloudflare hay server nào**. Payload là JSON UTF-8 mã hóa base64url, có tiền tố `1j.` (không nén) hoặc `1z.` (gzip, thường ngắn hơn nhiều: khoảng 330 ký tự cho 20 tài khoản). Khi mở link, app hiện popup xem trước `thêm N · bỏ qua K trùng`; **không tự ghi** cho đến khi bấm **Nhập từ link**. Hash bị xóa khỏi thanh địa chỉ ngay khi trang đọc xong dữ liệu, nên nếu đóng popup trước khi bấm Nhập thì phải mở lại link.
+
+Cảnh báo bảo mật: file JSON và link chia sẻ chứa secret **dạng plaintext**. Việc xóa hash không xóa URL khỏi lịch sử trình duyệt, lịch sử đồng bộ hoặc công cụ đã dùng để gửi link. Không đăng link công khai, không gửi qua kênh không tin cậy, và không dán link vào công cụ ghi log. Link dài trên 2000 ký tự có thể bị ứng dụng chat cắt bớt; khi đó hãy dùng file JSON.
+
 ## Các lệnh kiểm tra
 
-Các regression tests đã được viết nhưng **chưa chạy trong phiên triển khai**. Build, typecheck, giao diện browser và Cloudflare runtime cũng chưa được kiểm chứng. Tự chạy:
+Trạng thái kiểm chứng gần nhất (Node 26.13.0, sau khi thêm import/export/share): `npm run typecheck`, `npm run test` (5 file, 106 test) và `npm run build` đều pass. Giao diện trên browser thật, hành vi clipboard/download và Cloudflare runtime **chưa** được kiểm chứng; hãy tự chạy:
 
 ```powershell
 npm run typecheck
@@ -47,7 +71,7 @@ npm run build
 npm run preview
 ```
 
-Tests có vectors TOTP chuẩn, Base32 không hợp lệ, dữ liệu storage lỗi, CRUD, lỗi ghi storage/copy và kết quả OTP bất đồng bộ đã cũ. Test vectors chứa secret minh họa công khai, không phải tài khoản thực.
+Tests có vectors TOTP chuẩn, Base32 không hợp lệ, dữ liệu storage lỗi, CRUD, lỗi ghi storage/copy và kết quả OTP bất đồng bộ đã cũ. Test vectors chứa secret minh họa công khai, không phải tài khoản thực. Nhóm test mới: `tests/share.test.ts` (format file, parse, merge, giới hạn), `tests/share-url.test.ts` (roundtrip gzip/base64url, chống decompression bomb, giới hạn link; chạy ở môi trường Node nên cần Node 18+ có `CompressionStream`), và phần `share dialog and import` trong `tests/app.test.ts`.
 
 Nếu chỉ cần một nhóm regression tests:
 
@@ -55,6 +79,8 @@ Nếu chỉ cần một nhóm regression tests:
 npm run test -- tests/totp.test.ts
 npm run test -- tests/accounts.test.ts
 npm run test -- tests/app.test.ts
+npm run test -- tests/share.test.ts
+npm run test -- tests/share-url.test.ts
 ```
 
 Kiểm tra thủ công trên desktop và viewport khoảng 390px:
@@ -89,8 +115,8 @@ Script deploy chỉ chạy Wrangler và **không build lại**. Sau mỗi lần 
 ## Dữ liệu local
 
 - Key lưu trữ: `2fa-local.accounts.v1`, payload `{ "version": 1, "accounts": [{ "id", "email", "secret", "label"? }] }`. OTP được tính theo thời gian hiện tại và không lưu vào storage.
-- Dữ liệu thuộc từng origin và hồ sơ trình duyệt. `localhost`, Worker URL và custom domain là các kho riêng, kể cả cùng máy. Các thiết bị không đồng bộ.
-- Secret lưu plaintext và hiển thị đầy đủ, phù hợp mục đích test đã chọn. Xóa dữ liệu website sẽ mất tài khoản; MVP chưa có import/export.
+- Dữ liệu thuộc từng origin và hồ sơ trình duyệt. `localhost`, Worker URL và custom domain là các kho riêng, kể cả cùng máy. Các thiết bị không đồng bộ; chuyển máy bằng file JSON hoặc link chia sẻ.
+- Secret lưu plaintext và hiển thị đầy đủ, phù hợp mục đích test đã chọn. Xóa dữ liệu website sẽ mất tài khoản; hãy xuất file JSON để dự phòng.
 - Không gửi email, secret hoặc OTP lên Cloudflare hay dịch vụ bên thứ ba. Đồng hồ thiết bị sai có thể khiến OTP sai; app không đồng bộ giờ từ server.
 - Tab khác cùng origin cập nhật sẽ khiến danh sách nạp lại và hủy chế độ sửa. Trường hợp ghi đồng thời dùng cơ chế ghi cuối cùng thắng, không có khóa giao dịch giữa tab.
 - Ghi storage lỗi thì thao tác không thành công và giữ nguyên dữ liệu hiện có. Payload lỗi hoặc version chưa hỗ trợ sẽ khóa ghi thay vì tự xóa/ghi đè.
@@ -99,13 +125,14 @@ Script deploy chỉ chạy Wrangler và **không build lại**. Sau mỗi lần 
 
 Mở DevTools → Application/Storage → Local Storage → chọn đúng origin. **Sao chép nguyên giá trị** của `2fa-local.accounts.v1` ra file local để giữ bản dự phòng trước khi làm gì khác. File đó có secret; tự giữ ở nơi phù hợp.
 
-Nếu muốn bắt đầu lại, chỉ xóa key `2fa-local.accounts.v1` rồi reload trang. Không xóa toàn bộ storage của domain nếu còn dữ liệu khác cần giữ. App không tự phục hồi hoặc tự reset payload lỗi.
+Nếu muốn bắt đầu lại, chỉ xóa key `2fa-local.accounts.v1` rồi reload trang. Không xóa toàn bộ storage của domain nếu còn dữ liệu khác cần giữ. App không tự phục hồi hoặc tự reset payload lỗi; khi storage lỗi, cả thao tác thêm/sửa/xóa lẫn nhập từ file/link đều bị chặn cho đến khi xử lý xong.
 
 ## Cấu trúc
 
 - `src/totp.ts`: Base32 và TOTP qua Web Crypto.
 - `src/accounts.ts`: validation, CRUD và schema localStorage.
-- `src/app.ts`: DOM, form, đồng hồ, clipboard và sự kiện tab.
+- `src/share.ts`: format export/import, merge, mã hóa/giải mã link chia sẻ.
+- `src/app.ts`: DOM, form, đồng hồ, clipboard, popup chia sẻ và sự kiện tab.
 - `src/styles.css`: bố cục đã duyệt, padding gọn và responsive.
 - `tests/`: regression tests; `docs/superpowers/`: thiết kế và plan.
 

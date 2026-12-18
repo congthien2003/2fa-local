@@ -162,3 +162,11 @@ tbody tr.is-editing { background: #eaf7fa; box-shadow: inset 3px 0 #0891a0; }
   .account-dialog[open], .share-dialog[open] { animation: dialog-enter 160ms ease-out; }
   @keyframes dialog-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 }
+#project { font-family: var(--mono); font-size: 12px; }
+.project-group-row td { padding: 9px 16px; background: #eef6f8; border-bottom: 1px solid #d7e6eb; }
+.group-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; background: transparent; color: #175263; font-weight: 700; text-align: left; }
+.group-toggle::before { content: '›'; display: inline-block; color: var(--green); font-size: 16px; line-height: 1; transition: transform 160ms ease; }
+.group-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+@media (max-width: 720px) {
+  .project-group-row td { padding: 9px 12px; }
+}

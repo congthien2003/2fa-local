@@ -107,3 +107,32 @@ describe('optional account labels', () => {
     expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
   });
 });
+
+describe('optional account projects', () => {
+  it('trims projects, removes blank projects and keeps legacy accounts compatible', () => {
+    expect(validateAccount({ ...first, project: '  Project A  ' }, [])).toEqual({
+      email: first.email, secret: first.secret, project: 'Project A',
+    });
+    expect(updateAccount([{ ...first, project: 'Project A' }], first.id, { ...first, project: '   ' }))
+      .toEqual([first]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, accounts: [first] }));
+    expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [first] });
+  });
+
+  it('roundtrips projects and validates length without changing duplicate rules', () => {
+    const projected = { ...first, project: 'x'.repeat(48) };
+    saveAccounts(localStorage, [projected]);
+    expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [projected] });
+    expect(() => validateAccount({ ...first, project: 'x'.repeat(49) }, []))
+      .toThrow('Project tối đa 48 ký tự');
+    expect(() => addAccount([first], { ...first, project: 'Project B' }, 'new'))
+      .toThrow('đã tồn tại');
+  });
+
+  it.each([42, null, {}, 'x'.repeat(49)])('preserves corrupt project payloads: %s', (project) => {
+    const raw = JSON.stringify({ version: 1, accounts: [{ ...first, project }] });
+    localStorage.setItem(STORAGE_KEY, raw);
+    expect(loadAccounts(localStorage).ok).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+});

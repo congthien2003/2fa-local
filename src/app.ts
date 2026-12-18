@@ -3,6 +3,7 @@ import {
   removeAccount, saveAccounts, updateAccount,
 } from './accounts';
 import type { Account, AccountInput, LoadResult } from './accounts';
+import { groupAccounts, projectGroupKey } from './groups';
 import {
   MAX_IMPORT_BYTES, SHARE_PARAM, buildShareBaseUrl, decodeShareLink, encodeShareLink,
   mergeAccounts, parseImportText, serializeExport,
@@ -37,6 +38,10 @@ export function mountApp(root: HTMLElement): () => void {
           </div>
           <div class="field"><label for="secret">Secret key</label>
             <input id="secret" name="secret" type="text" placeholder="Dán key 2FA vào đây" required aria-describedby="dialog-error" autocomplete="off" autocapitalize="none" spellcheck="false" />
+          </div>
+          <div class="field"><label for="project">Project <span class="optional">· tùy chọn</span></label>
+            <input id="project" name="project" type="text" placeholder="Project A" aria-describedby="dialog-error" autocomplete="off" spellcheck="false" list="project-suggestions" />
+            <datalist id="project-suggestions"></datalist>
           </div>
           <div class="field"><label for="label">Label <span class="optional">· tùy chọn</span></label>
             <input id="label" name="label" type="text" maxlength="48" placeholder="UAT · Ví chính" aria-describedby="dialog-error" />
@@ -89,6 +94,8 @@ export function mountApp(root: HTMLElement): () => void {
   const emailInput = find<HTMLInputElement>('#email');
   const secretInput = find<HTMLInputElement>('#secret');
   const labelInput = find<HTMLInputElement>('#label');
+  const projectInput = find<HTMLInputElement>('#project');
+  const projectSuggestions = find<HTMLDataListElement>('#project-suggestions');
   const timerElement = find<HTMLSpanElement>('.timer');
   const submitButton = find<HTMLButtonElement>('[type=submit]');
   const cancelButton = find<HTMLButtonElement>('.cancel');
@@ -125,6 +132,7 @@ export function mountApp(root: HTMLElement): () => void {
   let pendingImport: AccountInput[] | null = null;
   let pendingMalformed = 0;
   const otpButtons = new Map<string, HTMLButtonElement>();
+  const groupOpenState = new Map<string, boolean>();
 
   function showError(message: string) {
     const visibleMessage = message || readOnlyError;
@@ -136,6 +144,7 @@ export function mountApp(root: HTMLElement): () => void {
     emailInput.removeAttribute('aria-invalid');
     secretInput.removeAttribute('aria-invalid');
     labelInput.removeAttribute('aria-invalid');
+    projectInput.removeAttribute('aria-invalid');
   }
 
   function announce(message: string) {
@@ -165,6 +174,18 @@ export function mountApp(root: HTMLElement): () => void {
     emailInput.removeAttribute('aria-invalid');
     secretInput.removeAttribute('aria-invalid');
     labelInput.removeAttribute('aria-invalid');
+    projectInput.removeAttribute('aria-invalid');
+  }
+
+  function populateProjectSuggestions(source: readonly Account[]) {
+    const options = groupAccounts(source)
+      .filter((group) => group.name !== null)
+      .map((group) => {
+        const option = document.createElement('option');
+        option.value = group.name as string;
+        return option;
+      });
+    projectSuggestions.replaceChildren(...options);
   }
 
   function lockWrites(message: string) {
@@ -224,16 +245,20 @@ export function mountApp(root: HTMLElement): () => void {
     const fresh = freshAccounts();
     if (!fresh) return;
     try {
-      const input = { email: emailInput.value, secret: secretInput.value, label: labelInput.value };
+      const input = { email: emailInput.value, secret: secretInput.value, label: labelInput.value, project: projectInput.value };
       const wasEditing = editingId !== undefined;
       const next = wasEditing
         ? updateAccount(fresh, editingId!, input)
         : addAccount(fresh, input, crypto.randomUUID());
+      const saved = wasEditing ? next.find((item) => item.id === editingId) : next[next.length - 1];
+      if (saved) groupOpenState.set(projectGroupKey(saved.project), true);
       commit(next, wasEditing ? 'Đã lưu thay đổi.' : 'Đã thêm tài khoản.');
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Không thể lưu tài khoản.');
       if (error instanceof AccountValidationError) {
-        const field = error.field === 'email' ? emailInput : error.field === 'label' ? labelInput : secretInput;
+        const field = error.field === 'email' ? emailInput
+          : error.field === 'label' ? labelInput
+          : error.field === 'project' ? projectInput : secretInput;
         field.setAttribute('aria-invalid', 'true');
         field.focus();
       }
@@ -250,6 +275,8 @@ export function mountApp(root: HTMLElement): () => void {
     emailInput.value = account.email;
     secretInput.value = account.secret;
     labelInput.value = account.label ?? '';
+    projectInput.value = account.project ?? '';
+    populateProjectSuggestions(fresh);
     highlightEditing();
     submitButton.textContent = 'Lưu thay đổi';
     cancelButton.hidden = false;
@@ -270,7 +297,7 @@ export function mountApp(root: HTMLElement): () => void {
     if (!latest) return;
     const current = latest.find((item) => item.id === id);
     if (!current || current.email !== account.email || current.secret !== account.secret
-      || current.label !== account.label) {
+      || current.label !== account.label || current.project !== account.project) {
       showError('Tài khoản đã thay đổi ở tab khác. Hãy kiểm tra lại trước khi xóa.');
       return;
     }
@@ -377,9 +404,39 @@ export function mountApp(root: HTMLElement): () => void {
       row.append(cell);
       tbody.append(row);
     }
-    for (const account of accounts) {
+    const groups = groupAccounts(accounts);
+    const groupKeys = new Set(groups.map((group) => group.key));
+    for (const key of [...groupOpenState.keys()]) {
+      if (!groupKeys.has(key)) groupOpenState.delete(key);
+    }
+    groups.forEach((group, groupIndex) => {
+      const open = groupOpenState.get(group.key) ?? groupIndex === 0;
+      const headerRow = document.createElement('tr');
+      headerRow.className = 'project-group-row';
+      const headerCell = document.createElement('td');
+      headerCell.colSpan = 5;
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'group-toggle';
+      toggle.dataset.groupKey = group.key;
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.textContent = `${group.name ?? 'Chưa phân loại'} · ${group.accounts.length} tài khoản`;
+      toggle.addEventListener('click', () => {
+        const nextOpen = !(groupOpenState.get(group.key) ?? groupIndex === 0);
+        groupOpenState.set(group.key, nextOpen);
+        toggle.setAttribute('aria-expanded', String(nextOpen));
+        for (const rowElement of tbody.querySelectorAll<HTMLTableRowElement>('tr[data-group-key]')) {
+          if (rowElement.dataset.groupKey === group.key) rowElement.hidden = !nextOpen;
+        }
+      });
+      headerCell.append(toggle);
+      headerRow.append(headerCell);
+      tbody.append(headerRow);
+      for (const account of group.accounts) {
       const row = document.createElement('tr');
       row.dataset.accountId = account.id;
+      row.dataset.groupKey = group.key;
+      row.hidden = !open;
       const email = document.createElement('td');
       email.textContent = account.email;
       const secret = document.createElement('td');
@@ -425,10 +482,14 @@ export function mountApp(root: HTMLElement): () => void {
       }
       row.append(email, secret, otpCell, actionCell, labelCell);
       tbody.append(row);
-    }
+      }
+    });
     if (!dialog.open && focusedId && actionName) {
-      const replacement = [...tbody.querySelectorAll<HTMLElement>('[data-action]')].find((element) =>
-        element.dataset.action === actionName && element.closest<HTMLTableRowElement>('tr')?.dataset.accountId === focusedId);
+      const replacement = [...tbody.querySelectorAll<HTMLElement>('[data-action]')].find((element) => {
+        const rowElement = element.closest<HTMLTableRowElement>('tr');
+        return element.dataset.action === actionName
+          && rowElement?.dataset.accountId === focusedId && !rowElement.hidden;
+      });
       (replacement ?? addButton).focus();
     }
     highlightEditing();
@@ -457,8 +518,10 @@ export function mountApp(root: HTMLElement): () => void {
   }
 
   function beginAdd() {
-    if (!freshAccounts()) return;
+    const fresh = freshAccounts();
+    if (!fresh) return;
     resetForm();
+    populateProjectSuggestions(fresh);
     opener = addButton;
     dialogTitle.textContent = 'Thêm tài khoản';
     showError('');

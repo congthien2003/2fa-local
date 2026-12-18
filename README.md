@@ -25,12 +25,14 @@ Mở địa chỉ localhost Vite in ra. Không cần `.env`, tài khoản đăng
 
 ## Sử dụng
 
-1. Bấm **Thêm tài khoản** để mở popup. Nhập một email hợp lệ và secret **Base32**, thêm label tùy chọn (ví dụ `UAT · Ví chính`) rồi chọn **Thêm tài khoản**.
+1. Bấm **Thêm tài khoản** để mở popup. Nhập một email hợp lệ và secret **Base32**, thêm Project tùy chọn (gõ tên mới hoặc chọn một project đã có được gợi ý) và label tùy chọn (ví dụ `Ví chính`) rồi chọn **Thêm tài khoản**.
 2. Key hiển thị đầy đủ. Mã TOTP hiển thị theo dạng `123 456`; bấm để copy `123456`.
 3. Bấm icon **bút** để mở popup cập nhật tài khoản, sau đó **Lưu thay đổi** hoặc **Hủy**. Đóng popup bằng nút × hoặc Escape cũng hủy dữ liệu đang nhập và trả focus về nút mở.
 4. Bấm icon **thùng rác** và xác nhận để bỏ tài khoản.
 
 Mỗi tài khoản có một label nhập tay, tối đa 48 ký tự và được bỏ khoảng trắng hai đầu. Label hiển thị thành badge cuối dòng, sau icon sửa/xóa; có thể sửa hoặc xóa trong form. Label dài xuống dòng trong badge; không có tooltip khi hover. Dữ liệu cũ không có label vẫn dùng bình thường.
+
+Project cũng tối đa 48 ký tự và được bỏ khoảng trắng hai đầu. Các tài khoản được gom theo project thành từng nhóm thu/mở được, header nhóm hiện tên project kèm số lượng (ví dụ `Project A · 3 tài khoản`); gom nhóm không phân biệt hoa thường. Khi mở trang, nhóm đầu tiên mở sẵn còn các nhóm dưới đóng; bấm vào header để đóng/mở, trạng thái đóng/mở chỉ giữ trong phiên mở trang. Tài khoản không có project nằm ở nhóm **Chưa phân loại** cuối danh sách, như dữ liệu cũ được tạo trước khi có tính năng này.
 
 UI Light technical có phản hồi hover/focus, highlight tài khoản đang sửa, dấu check sau khi copy thành công và cảnh báo khi mã còn tối đa 5 giây. Hiệu ứng tuân theo cài đặt giảm chuyển động của hệ điều hành.
 
@@ -44,7 +46,7 @@ Bấm **Chia sẻ** ở đầu danh sách để mở popup dữ liệu:
 - **Copy link chia sẻ** tạo link dạng `…/#import=…` để mở trên máy khác.
 - **Nhập** từ file JSON, từ nội dung dán vào ô văn bản, hoặc từ link chia sẻ (dán link vào ô rồi chọn **Nhập từ nội dung**).
 
-File JSON dùng schema riêng, không có `id` của trình duyệt: `{ "app": "2fa-local", "version": 1, "exportedAt": "…", "accounts": [{ "email", "secret", "label"? }] }`. Payload dán vào cũng chấp nhận bản backup thô của storage (có `id`); `id` luôn bị bỏ qua và tài khoản nhập được sinh `id` mới.
+File JSON dùng schema riêng, không có `id` của trình duyệt: `{ "app": "2fa-local", "version": 1, "exportedAt": "…", "accounts": [{ "email", "secret", "label"?, "project"? }] }`. Payload dán vào cũng chấp nhận bản backup thô của storage (có `id`); `id` luôn bị bỏ qua và tài khoản nhập được sinh `id` mới.
 
 Quy tắc nhập:
 
@@ -52,7 +54,7 @@ Quy tắc nhập:
 - Trùng được xác định theo email (không phân biệt hoa thường, đã trim) và secret đã chuẩn hóa; trùng với dữ liệu hiện có hoặc trùng ngay trong file đều bị bỏ qua và đếm riêng.
 - Cùng email nhưng secret khác được coi là tài khoản mới, đúng như quy tắc thêm tay.
 - Dòng lỗi (email sai, secret không phải Base32) bị bỏ qua và đếm; một file lỗi vài dòng vẫn nhập được các dòng còn lại.
-- Label dài hơn 48 ký tự bị cắt còn 48 ký tự khi nhập.
+- Label và project dài hơn 48 ký tự bị cắt còn 48 ký tự khi nhập.
 - Giới hạn: 256 KB và 200 tài khoản mỗi lần nhập, tối đa 500 tài khoản trên mỗi trình duyệt, payload link tối đa 6000 ký tự. Vượt giới hạn thì báo lỗi và không ghi gì.
 - Mọi thao tác ghi đều đọc lại storage trước khi merge; nếu storage đang lỗi hoặc bị khóa thì nhập bị chặn và dữ liệu gốc được giữ nguyên.
 
@@ -62,7 +64,7 @@ Cảnh báo bảo mật: file JSON và link chia sẻ chứa secret **dạng pla
 
 ## Các lệnh kiểm tra
 
-Trạng thái kiểm chứng gần nhất (Node 26.13.0, sau khi thêm import/export/share): `npm run typecheck`, `npm run test` (5 file, 106 test) và `npm run build` đều pass. Giao diện trên browser thật, hành vi clipboard/download và Cloudflare runtime **chưa** được kiểm chứng; hãy tự chạy:
+Trạng thái kiểm chứng gần nhất (Node 26.13.0, sau khi thêm gom nhóm theo project): `npm run typecheck`, `npm run test` (6 file, 125 test) và `npm run build` đều pass. Giao diện trên browser thật, hành vi clipboard/download và Cloudflare runtime **chưa** được kiểm chứng; hãy tự chạy:
 
 ```powershell
 npm run typecheck
@@ -86,6 +88,7 @@ npm run test -- tests/share-url.test.ts
 Kiểm tra thủ công trên desktop và viewport khoảng 390px:
 
 - Mở popup thêm/sửa; kiểm tra focus, Tab/Shift+Tab chỉ di chuyển trong popup, Hủy/×/Escape, lưu lỗi giữ dữ liệu và lưu thành công đóng popup. Reload kiểm tra dữ liệu/thứ tự; xóa/hủy bằng icon thùng rác.
+- Kiểm tra gom nhóm theo project: mở trang thấy nhóm đầu mở sẵn, các nhóm dưới đóng; bấm header để đóng/mở từng nhóm (kiểm tra cả bằng bàn phím, `aria-expanded` đổi theo trạng thái); thêm/sửa account vào một nhóm đang đóng thì nhóm đó tự mở; ở viewport khoảng 390px bảng vẫn cuộn ngang được.
 - Đối chiếu với authenticator cùng secret; thử copy sát lúc đổi mã và quay lại tab sau một thời gian.
 - Mở hai tab cùng origin, sửa ở một tab để thấy tab kia nạp lại và hủy form đang sửa.
 - Kiểm tra key không bị cắt, bảng cuộn ngang được; kiểm tra thao tác bàn phím.
@@ -114,7 +117,7 @@ Script deploy chỉ chạy Wrangler và **không build lại**. Sau mỗi lần 
 
 ## Dữ liệu local
 
-- Key lưu trữ: `2fa-local.accounts.v1`, payload `{ "version": 1, "accounts": [{ "id", "email", "secret", "label"? }] }`. OTP được tính theo thời gian hiện tại và không lưu vào storage.
+- Key lưu trữ: `2fa-local.accounts.v1`, payload `{ "version": 1, "accounts": [{ "id", "email", "secret", "label"?, "project"? }] }`. OTP được tính theo thời gian hiện tại và không lưu vào storage.
 - Dữ liệu thuộc từng origin và hồ sơ trình duyệt. `localhost`, Worker URL và custom domain là các kho riêng, kể cả cùng máy. Các thiết bị không đồng bộ; chuyển máy bằng file JSON hoặc link chia sẻ.
 - Secret lưu plaintext và hiển thị đầy đủ, phù hợp mục đích test đã chọn. Xóa dữ liệu website sẽ mất tài khoản; hãy xuất file JSON để dự phòng.
 - Không gửi email, secret hoặc OTP lên Cloudflare hay dịch vụ bên thứ ba. Đồng hồ thiết bị sai có thể khiến OTP sai; app không đồng bộ giờ từ server.
@@ -131,6 +134,7 @@ Nếu muốn bắt đầu lại, chỉ xóa key `2fa-local.accounts.v1` rồi re
 
 - `src/totp.ts`: Base32 và TOTP qua Web Crypto.
 - `src/accounts.ts`: validation, CRUD và schema localStorage.
+- `src/groups.ts`: gom account theo project (khóa nhóm, tên hiển thị, thứ tự nhóm).
 - `src/share.ts`: format export/import, merge, mã hóa/giải mã link chia sẻ.
 - `src/app.ts`: DOM, form, đồng hồ, clipboard, popup chia sẻ và sự kiện tab.
 - `src/styles.css`: bố cục đã duyệt, padding gọn và responsive.

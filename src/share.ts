@@ -42,7 +42,7 @@ export function createExportPayload(accounts: readonly Account[], now: Date = ne
     app: '2fa-local',
     version: 1,
     exportedAt: now.toISOString(),
-    accounts: accounts.map(({ email, secret, label }) => ({ email, secret, ...(label ? { label } : {}) })),
+    accounts: accounts.map(({ email, secret, label, project }) => ({ email, secret, ...(label ? { label } : {}), ...(project ? { project } : {}) })),
   };
 }
 
@@ -50,8 +50,10 @@ export function serializeExport(accounts: readonly Account[], now: Date = new Da
   return JSON.stringify(createExportPayload(accounts, now), null, 2);
 }
 
-function trimLabel(label: unknown): string | undefined {
-  return typeof label === 'string' ? label.slice(0, 48) : undefined;
+function trimOptionalText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().slice(0, 48);
+  return trimmed ? trimmed : undefined;
 }
 
 export function parseImportPayload(value: unknown): Result<ParsedImport> {
@@ -68,11 +70,15 @@ export function parseImportPayload(value: unknown): Result<ParsedImport> {
   let malformed = 0;
   for (const item of value.accounts) {
     if (!isRecord(item) || typeof item.email !== 'string' || typeof item.secret !== 'string'
-      || (item.label !== undefined && typeof item.label !== 'string')) {
+      || (item.label !== undefined && typeof item.label !== 'string')
+      || (item.project !== undefined && typeof item.project !== 'string')) {
       malformed++;
       continue;
     }
-    entries.push({ email: item.email, secret: item.secret, label: trimLabel(item.label) });
+    entries.push({
+      email: item.email, secret: item.secret,
+      label: trimOptionalText(item.label), project: trimOptionalText(item.project),
+    });
   }
   if (value.accounts.length > 0 && entries.length === 0) {
     return { ok: false, message: 'Không có dòng nào đúng định dạng (cần email và secret).' };
@@ -122,7 +128,9 @@ export function mergeAccounts(
     }
     let normalized: AccountInput;
     try {
-      normalized = validateAccount({ email, secret, label: trimLabel(entry.label) }, merged);
+      normalized = validateAccount({
+        email, secret, label: trimOptionalText(entry.label), project: trimOptionalText(entry.project),
+      }, merged);
     } catch {
       invalid++;
       continue;

@@ -6,7 +6,7 @@ import {
 import type { Account } from '../src/accounts';
 
 const first: Account = { id: 'a', email: 'tester@example.com', secret: 'JBSWY3DPEHPK3PXP' };
-const second: Account = { id: 'b', email: 'other@example.com', secret: 'MY', label: 'UAT' };
+const second: Account = { id: 'b', email: 'other@example.com', secret: 'MY', label: 'UAT', project: 'Project A' };
 
 function ids() {
   let counter = 0;
@@ -22,11 +22,38 @@ describe('export payload', () => {
       exportedAt: '2026-01-02T03:04:05.000Z',
       accounts: [
         { email: first.email, secret: first.secret },
-        { email: second.email, secret: second.secret, label: 'UAT' },
+        { email: second.email, secret: second.secret, label: 'UAT', project: 'Project A' },
       ],
     });
     expect(JSON.parse(serializeExport([first]))).not.toHaveProperty('accounts.0.id');
     expect(serializeExport([first])).toContain('\n  "version": 1');
+  });
+
+  it('keeps projects on export, parse and merge, truncating long ones like labels', () => {
+    const payload = createExportPayload([second]);
+    expect(payload.accounts[0]).toEqual({ email: second.email, secret: second.secret, label: 'UAT', project: 'Project A' });
+    const parsed = parseImportText(JSON.stringify({
+      version: 1,
+      accounts: [
+        { email: 'p@example.com', secret: 'MY', project: '  Project B  ' },
+        { email: 'q@example.com', secret: 'MY', project: 'x'.repeat(60) },
+        { email: 'r@example.com', secret: 'MY', project: 42 },
+      ],
+    }));
+    expect(parsed).toEqual({
+      ok: true,
+      value: {
+        entries: [
+          { email: 'p@example.com', secret: 'MY', project: 'Project B' },
+          { email: 'q@example.com', secret: 'MY', project: 'x'.repeat(48) },
+        ],
+        malformed: 1,
+      },
+    });
+    if (!parsed.ok) return;
+    const merged = mergeAccounts([], parsed.value.entries, ids());
+    expect(merged).toMatchObject({ ok: true, value: { added: 2 } });
+    if (merged.ok) expect(merged.value.accounts.map((a) => a.project)).toEqual(['Project B', 'x'.repeat(48)]);
   });
 });
 
@@ -35,7 +62,7 @@ describe('import parsing', () => {
     const exported = parseImportText(JSON.stringify(createExportPayload([first, second])));
     expect(exported).toEqual({
       ok: true,
-      value: { entries: [{ email: first.email, secret: first.secret }, { email: second.email, secret: second.secret, label: 'UAT' }], malformed: 0 },
+      value: { entries: [{ email: first.email, secret: first.secret }, { email: second.email, secret: second.secret, label: 'UAT', project: 'Project A' }], malformed: 0 },
     });
     expect(parseImportText(JSON.stringify({ version: 1, accounts: [first] }))).toEqual({
       ok: true, value: { entries: [{ email: first.email, secret: first.secret }], malformed: 0 },

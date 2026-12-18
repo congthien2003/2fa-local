@@ -32,9 +32,9 @@ Mở địa chỉ localhost Vite in ra. Không cần `.env`, tài khoản đăng
 
 Mỗi tài khoản có một label nhập tay, tối đa 48 ký tự và được bỏ khoảng trắng hai đầu. Label hiển thị thành badge cuối dòng, sau icon sửa/xóa; có thể sửa hoặc xóa trong form. Label dài xuống dòng trong badge; không có tooltip khi hover. Dữ liệu cũ không có label vẫn dùng bình thường.
 
-Project cũng tối đa 48 ký tự và được bỏ khoảng trắng hai đầu. Danh sách project được lưu riêng (xem mục Dữ liệu local) nên tạo được cả project chưa có tài khoản nào. Sidebar bên trái liệt kê “Tất cả tài khoản” kèm tổng số, từng project kèm số lượng tài khoản (ví dụ `Project A · 3 tài khoản`, project rỗng là `· 0 tài khoản`) và **Chưa phân loại** khi còn tài khoản không gắn project; bấm vào một mục thì danh sách chính chỉ hiện các tài khoản của mục đó dưới dạng phẳng như cũ, mặc định là “Tất cả” và lựa chọn chỉ giữ trong phiên mở trang. Gom nhóm không phân biệt hoa thường. Nút **Quản lý project** trong sidebar mở dialog thêm project mới, đổi tên (mọi tài khoản đi theo tên mới) và xoá project (tài khoản của nó về “Chưa phân loại”, không bị xoá). Trên màn hình hẹp sidebar thành một hàng chip ngang cuộn được nằm trên danh sách.
+Project cũng tối đa 48 ký tự và được bỏ khoảng trắng hai đầu. Danh sách project được lưu riêng (xem mục Dữ liệu local) nên tạo được cả project chưa có tài khoản nào. Sidebar bên trái liệt kê tổng số tài khoản ở mục đầu tiên, từng project theo dạng hộp thư đến với tên bên trái và ô đếm số tài khoản đẩy sát phải (project rỗng hiện 0), cùng **Chưa phân loại** khi còn tài khoản không gắn project; bấm vào một mục thì danh sách chính chỉ hiện các tài khoản của mục đó dưới dạng phẳng như cũ, mặc định là “Tất cả” và lựa chọn chỉ giữ trong phiên mở trang. Gom nhóm không phân biệt hoa thường. Nút **Quản lý project** trong sidebar mở dialog thêm project mới, đổi tên (mọi tài khoản đi theo tên mới) và xoá project (tài khoản của nó về “Chưa phân loại”, không bị xoá). Trên màn hình hẹp sidebar thành một hàng chip ngang cuộn được nằm trên danh sách.
 
-UI Light technical có phản hồi hover/focus, highlight tài khoản đang sửa, dấu check sau khi copy thành công và cảnh báo khi mã còn tối đa 5 giây. Hiệu ứng tuân theo cài đặt giảm chuyển động của hệ điều hành.
+Giao diện dùng tông ấm minimalist: Be Vietnam Pro cho chữ giao diện, IBM Plex Mono cho OTP/secret, một thang bo góc thống nhất (panel 16px, nút/chip 10px, badge dạng pill) và padding thoáng theo nhịp 4px. Cột mã OTP có bề ngang cố định (chip 118×38px trên desktop) nên không xê dịch khi mã đổi vòng hay nhãn dài ngắn khác nhau. UI có phản hồi hover/focus, highlight tài khoản đang sửa, dấu check sau khi copy thành công và cảnh báo khi mã còn tối đa 5 giây. Hiệu ứng tuân theo cài đặt giảm chuyển động của hệ điều hành.
 
 Secret được bỏ khoảng trắng, chuyển sang chữ hoa và bỏ padding Base32 hợp lệ khi lưu. Cùng email có thể có nhiều key khác nhau; cùng cặp email/key sẽ bị chặn. Tài khoản mới nằm cuối danh sách. Hỗ trợ TOTP HMAC-SHA1, 6 chữ số, chu kỳ 30 giây; chưa nhận QR, `otpauth://`, HOTP hoặc tham số OTP tùy chỉnh.
 
@@ -65,7 +65,7 @@ Cảnh báo bảo mật: file JSON và link chia sẻ chứa secret **dạng pla
 
 ## Các lệnh kiểm tra
 
-Trạng thái kiểm chứng gần nhất (Node 26.13.0, sau khi thêm sidebar project, danh sách project lưu riêng và dialog quản lý project): `npm run typecheck`, `npm run test` (7 file, 154 test) và `npm run build` đều pass. Giao diện trên browser thật, hành vi clipboard/download và Cloudflare runtime **chưa** được kiểm chứng; hãy tự chạy:
+Trạng thái kiểm chứng gần nhất (Node 26.13.0, sau khi tinh chỉnh UI minimalist tông ấm, font Be Vietnam Pro/IBM Plex Mono và cột OTP cố định): `npm run typecheck`, `npm run test` (8 file, 163 test) và `npm run build` đều pass. Giao diện trên browser thật, hành vi clipboard/download và Cloudflare runtime **chưa** được kiểm chứng; hãy tự chạy:
 
 ```powershell
 npm run typecheck

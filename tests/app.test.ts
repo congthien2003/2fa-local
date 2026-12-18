@@ -661,7 +661,8 @@ describe('project sidebar', () => {
     return [...root.querySelectorAll<HTMLButtonElement>('.project-nav-item')];
   }
   function sidebarButton(label: string) {
-    return sidebarButtons().find((b) => b.textContent?.startsWith(label))!;
+    return sidebarButtons().find((b) => b.textContent?.startsWith(label)
+      || (label === 'Tất cả' && b.dataset.navKind === 'all'))!;
   }
   function shareText() {
     return root.querySelector<HTMLTextAreaElement>('#import-text')!;
@@ -679,10 +680,13 @@ describe('project sidebar', () => {
   it('renders the sidebar with counts and all accounts flat by default', () => {
     mount([projected('a', 'Project A'), projected('b', 'project a'), projected('c', 'Project B'), projected('d')]);
     expect(sidebarButtons().map((b) => b.textContent)).toEqual([
-      'Tất cả tài khoản · 4 tài khoản', 'Project A · 2 tài khoản',
-      'Project B · 1 tài khoản', 'Chưa phân loại · 1 tài khoản',
+      '4 tài khoản', 'Project A2',
+      'Project B1', 'Chưa phân loại1',
     ]);
     expect(sidebarButtons()[0].getAttribute('aria-current')).toBe('true');
+    expect(sidebarButtons()[0].getAttribute('aria-label')).toBe('Tất cả tài khoản · 4 tài khoản');
+    expect([...root.querySelectorAll('.project-count-badge')].map((b) => b.textContent)).toEqual(['2', '1', '1']);
+    expect(sidebarButton('Project A').getAttribute('aria-label')).toBe('Project A · 2 tài khoản');
     expect([...root.querySelectorAll<HTMLTableRowElement>('tr[data-account-id]')].map((r) => r.dataset.accountId)).toEqual(['a', 'b', 'c', 'd']);
     expect(root.querySelector('.group-toggle')).toBeNull();
   });
@@ -699,7 +703,7 @@ describe('project sidebar', () => {
   it('shows a registered empty project as selectable and filters to its empty state', () => {
     saveProjectNames(localStorage, ['Empty']);
     mount([projected('a', 'Project A')]);
-    expect(sidebarButton('Empty').textContent).toBe('Empty · 0 tài khoản');
+    expect(sidebarButton('Empty').textContent).toBe('Empty0');
     sidebarButton('Empty').click();
     expect(root.querySelectorAll('tr[data-account-id]')).toHaveLength(0);
     expect(root.querySelector('tbody')!.textContent).toContain('Chưa có tài khoản trong project này');
@@ -727,7 +731,7 @@ describe('project sidebar', () => {
     root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
     expect(sidebarButton('Empty').getAttribute('aria-current')).toBe('true');
-    expect(sidebarButton('Empty').textContent).toBe('Empty · 1 tài khoản');
+    expect(sidebarButton('Empty').querySelector('.project-count-badge')?.textContent).toBe('1');
     expect(root.querySelector('tbody')!.textContent).toContain('new@example.com');
     root.querySelector<HTMLButtonElement>('tr[data-account-id] [aria-label^="Sửa"]')!.click();
     expect(input('project').value).toBe('Empty');
@@ -780,14 +784,14 @@ describe('project sidebar', () => {
     button('Nhập từ nội dung').click();
     await settle();
     expect(loadProjectNames(localStorage)).toContain('Imported Empty');
-    expect(sidebarButton('Imported Empty').textContent).toBe('Imported Empty · 0 tài khoản');
+    expect(sidebarButton('Imported Empty').querySelector('.project-count-badge')?.textContent).toBe('0');
   });
 
   it('syncs sidebar changes from the projects storage key', () => {
     mount([projected('a', 'Project A')]);
     saveProjectNames(localStorage, ['External']);
     window.dispatchEvent(new StorageEvent('storage', { key: PROJECTS_STORAGE_KEY, storageArea: localStorage }));
-    expect(sidebarButton('External').textContent).toBe('External · 0 tài khoản');
+    expect(sidebarButton('External').querySelector('.project-count-badge')?.textContent).toBe('0');
   });
 
   it('creates an empty project from the manager dialog', async () => {
@@ -797,7 +801,7 @@ describe('project sidebar', () => {
     root.querySelector('#create-project-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
     expect(loadProjectNames(localStorage)).toEqual(['Fresh']);
-    expect(sidebarButton('Fresh').textContent).toBe('Fresh · 0 tài khoản');
+    expect(sidebarButton('Fresh').querySelector('.project-count-badge')?.textContent).toBe('0');
     expect(input('new-project-name').value).toBe('');
     expect(root.querySelector('#project-message')!.textContent).toContain('Đã thêm project');
   });
@@ -847,7 +851,7 @@ describe('project sidebar', () => {
     expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [projected('a'), projected('b', 'Project B')] });
     expect(sidebarButtons().some((btn) => btn.textContent?.startsWith('Project A'))).toBe(false);
     expect(sidebarButton('Tất cả').getAttribute('aria-current')).toBe('true');
-    expect(sidebarButton('Chưa phân loại').textContent).toBe('Chưa phân loại · 1 tài khoản');
+    expect(sidebarButton('Chưa phân loại').querySelector('.project-count-badge')?.textContent).toBe('1');
   });
 
   it('keeps a project when deletion is cancelled', async () => {
@@ -856,7 +860,7 @@ describe('project sidebar', () => {
     openProjectManager();
     projectDialogRow('Project A').querySelector<HTMLButtonElement>('[data-project-action="delete"]')!.click();
     await settle();
-    expect(sidebarButton('Project A').textContent).toBe('Project A · 1 tài khoản');
+    expect(sidebarButton('Project A').querySelector('.project-count-badge')?.textContent).toBe('1');
   });
 
   it('deletes an empty registered project without touching accounts', async () => {
@@ -867,6 +871,17 @@ describe('project sidebar', () => {
     await settle();
     expect(loadProjectNames(localStorage)).toEqual([]);
     expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [projected('a', 'Project A')] });
+  });
+
+  it('renders a fixed OTP column with one chip per visible account', async () => {
+    mount([projected('a', 'Project A'), projected('b', 'Project B')]);
+    expect(root.querySelector('table colgroup .col-otp')).not.toBeNull();
+    expect(root.querySelectorAll('td.account-email')).toHaveLength(2);
+    expect(root.querySelectorAll('td.otp-cell')).toHaveLength(2);
+    expect(root.querySelector('th.otp-heading')?.textContent).toBe('MÃ OTP');
+    await settle();
+    const chip = root.querySelector<HTMLButtonElement>('.otp')!;
+    expect(chip.textContent?.trim()).toMatch(/^\d{3} \d{3}$/);
   });
 
   it('exports registered projects even when there are no accounts', async () => {

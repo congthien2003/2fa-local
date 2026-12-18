@@ -38,7 +38,7 @@ export function mountApp(root: HTMLElement): () => void {
           <span class="timer"><span class="dot"></span><span>Đổi mã sau <span id="remaining">30</span> giây</span><span class="timer-track" aria-hidden="true"><span class="timer-fill"></span></span></span>
         </div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Danh sách tài khoản; có thể cuộn ngang trên màn hình nhỏ">
-          <table><thead><tr><th scope="col">EMAIL</th><th scope="col">KEY</th><th scope="col">MÃ OTP</th><th scope="col"><span class="sr-only">Thao tác</span></th><th scope="col" class="label-heading">LABEL</th></tr></thead><tbody></tbody></table>
+          <table><colgroup><col class="col-email"><col class="col-key"><col class="col-otp"><col class="col-actions"><col class="col-label"></colgroup><thead><tr><th scope="col">EMAIL</th><th scope="col">KEY</th><th scope="col" class="otp-heading">MÃ OTP</th><th scope="col"><span class="sr-only">Thao tác</span></th><th scope="col" class="label-heading">LABEL</th></tr></thead><tbody></tbody></table>
         </div>
       </section>
       </div>
@@ -436,7 +436,19 @@ export function mountApp(root: HTMLElement): () => void {
       button.className = 'project-nav-item';
       button.dataset.navKind = key === null ? 'all' : 'project';
       if (key !== null) button.dataset.groupKey = key;
-      button.textContent = `${label} · ${count} tài khoản`;
+      if (key === null) {
+        button.textContent = `${count} tài khoản`;
+        button.setAttribute('aria-label', `${label} · ${count} tài khoản`);
+      } else {
+        const nameElement = document.createElement('span');
+        nameElement.className = 'project-nav-name';
+        nameElement.textContent = label;
+        const badge = document.createElement('span');
+        badge.className = `project-count-badge${count === 0 ? ' is-zero' : ''}`;
+        badge.textContent = String(count);
+        button.append(nameElement, badge);
+        button.setAttribute('aria-label', `${label} · ${count} tài khoản`);
+      }
       if (selectedProjectKey === key) button.setAttribute('aria-current', 'true');
       button.addEventListener('click', () => {
         selectedProjectKey = key;
@@ -492,11 +504,13 @@ export function mountApp(root: HTMLElement): () => void {
       const row = document.createElement('tr');
       row.dataset.accountId = account.id;
       const email = document.createElement('td');
+      email.className = 'account-email';
       email.textContent = account.email;
       const secret = document.createElement('td');
       secret.className = 'secret';
       secret.textContent = account.secret;
       const otpCell = document.createElement('td');
+      otpCell.className = 'otp-cell';
       const otpButton = document.createElement('button');
       otpButton.type = 'button';
       otpButton.className = 'otp';

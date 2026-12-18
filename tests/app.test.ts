@@ -651,3 +651,101 @@ describe('share dialog and import', () => {
     expect(shareMessage().textContent).toContain('thêm 1');
   });
 });
+
+describe('project groups', () => {
+  const projected = (id: string, project?: string, extra: Partial<Account> = {}): Account =>
+    ({ id, email: `${id}@example.com`, secret: 'MY', ...(project ? { project } : {}), ...extra });
+
+  function groupToggles() {
+    return [...root.querySelectorAll<HTMLButtonElement>('.group-toggle')];
+  }
+  function accountRow(id: string) {
+    return root.querySelector<HTMLTableRowElement>(`tr[data-account-id="${id}"]`)!;
+  }
+
+  it('renders collapsible groups with the first group open and later groups collapsed', () => {
+    mount([projected('a', 'Project A'), projected('b', 'project a'), projected('c', 'Project B'), projected('d')]);
+    const toggles = groupToggles();
+    expect(toggles.map((t) => t.textContent)).toEqual([
+      'Project A · 2 tài khoản', 'Project B · 1 tài khoản', 'Chưa phân loại · 1 tài khoản',
+    ]);
+    expect(toggles.map((t) => t.getAttribute('aria-expanded'))).toEqual(['true', 'false', 'false']);
+    expect(accountRow('a').hidden).toBe(false);
+    expect(accountRow('c').hidden).toBe(true);
+    expect(accountRow('d').hidden).toBe(true);
+  });
+
+  it('toggles a group in place and keeps the choice across re-renders in the session', async () => {
+    mount([projected('a', 'Project A'), projected('c', 'Project B')]);
+    groupToggles()[1].click();
+    expect(groupToggles()[1].getAttribute('aria-expanded')).toBe('true');
+    expect(accountRow('c').hidden).toBe(false);
+    external([projected('a', 'Project A', { label: 'External' }), projected('c', 'Project B')]);
+    expect(accountRow('c').hidden).toBe(false);
+    dispose!(); dispose = mountApp(root);
+    expect(accountRow('c').hidden).toBe(true);
+  });
+
+  it('adds and edits through the project field, moving accounts into the opened target group', async () => {
+    mount([projected('a', 'Project A')]);
+    button('+ Thêm tài khoản').click();
+    expect([...root.querySelectorAll<HTMLOptionElement>('#project-suggestions option')].map((o) => o.value)).toEqual(['Project A']);
+    input('email').value = 'new@example.com'; input('secret').value = 'MY'; input('project').value = 'Project B';
+    root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    const added = [...root.querySelectorAll<HTMLTableRowElement>('tr[data-account-id]')]
+      .find((r) => r.textContent.includes('new@example.com'))!;
+    expect(added.dataset.groupKey).toBe('project b');
+    expect(added.hidden).toBe(false);
+    added.querySelector<HTMLButtonElement>('[aria-label^="Sửa"]')!.click();
+    expect(input('project').value).toBe('Project B');
+    input('project').value = 'Project A';
+    root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    const moved = [...root.querySelectorAll<HTMLTableRowElement>('tr[data-account-id]')]
+      .find((r) => r.textContent.includes('new@example.com'))!;
+    expect(moved.dataset.groupKey).toBe('project a');
+    expect(moved.hidden).toBe(false);
+    expect(loadAccounts(localStorage).ok).toBe(true);
+  });
+
+  it('focuses an invalid project and keeps the draft', async () => {
+    mount([]);
+    button('+ Thêm tài khoản').click();
+    input('email').value = 'x@example.com'; input('secret').value = 'MY';
+    input('project').value = 'x'.repeat(49);
+    root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(root.querySelector('#form-error')!.textContent).toContain('Project');
+    expect(document.activeElement).toBe(input('project'));
+    expect(input('project').getAttribute('aria-invalid')).toBe('true');
+    expect(input('project').value).toBe('x'.repeat(49));
+  });
+
+  it('renders a markup-like project name as text', () => {
+    mount([projected('a', '<img src=x onerror=alert(1)>')]);
+    expect(groupToggles()[0].textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(root.querySelector('tbody img')).toBeNull();
+  });
+
+  it('does not restore focus into a collapsed row after a re-render', () => {
+    mount([projected('a', 'Project A'), projected('c', 'Project B')]);
+    groupToggles()[1].click();
+    const editButton = accountRow('c').querySelector<HTMLButtonElement>('[aria-label^="Sửa"]')!;
+    editButton.focus();
+    groupToggles()[1].click();
+    external([projected('a', 'Project A'), projected('c', 'Project B', { label: 'External' })]);
+    expect(document.activeElement).toBe(root.querySelector('#add-account'));
+  });
+
+  it('does not delete an account whose project changed during confirmation', () => {
+    mount([projected('a', 'Project A')]);
+    vi.mocked(window.confirm).mockImplementationOnce(() => {
+      saveAccounts(localStorage, [projected('a', 'Project B')]);
+      return true;
+    });
+    root.querySelector<HTMLButtonElement>('[data-account-id="a"] [aria-label^="Xóa"]')!.click();
+    expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [projected('a', 'Project B')] });
+    expect(root.querySelector('#form-error')!.textContent).toContain('đã thay đổi');
+  });
+});

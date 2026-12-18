@@ -5,7 +5,7 @@ import {
 } from '../src/share';
 import type { Account } from '../src/accounts';
 
-const first: Account = { id: 'a', email: 'tester@example.com', secret: 'JBSWY3DPEHPK3PXP', label: 'Ví chính · UAT' };
+const first: Account = { id: 'a', email: 'tester@example.com', secret: 'JBSWY3DPEHPK3PXP', label: 'Ví chính · UAT', project: 'Project A' };
 const second: Account = { id: 'b', email: 'other@example.com', secret: 'GEZDGNBVGY3TQOJQ' };
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -44,7 +44,7 @@ describe('share link encoding', () => {
       ok: true,
       value: {
         entries: [
-          { email: first.email, secret: first.secret, label: first.label },
+          { email: first.email, secret: first.secret, label: first.label, project: first.project },
           { email: second.email, secret: second.secret },
         ],
         malformed: 0,

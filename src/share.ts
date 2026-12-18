@@ -1,5 +1,6 @@
 import { validateAccount } from './accounts';
 import type { Account, AccountInput } from './accounts';
+import { normalizeProjectNames } from './projects';
 import { normalizeSecret } from './totp';
 
 export const SHARE_PARAM = 'import';
@@ -14,13 +15,14 @@ export type ExportPayload = {
   version: 1;
   exportedAt: string;
   accounts: AccountInput[];
+  projects?: string[];
 };
 
 type Ok<T> = { ok: true; value: T };
 type Fail = { ok: false; message: string };
 export type Result<T> = Ok<T> | Fail;
 
-export type ParsedImport = { entries: AccountInput[]; malformed: number };
+export type ParsedImport = { entries: AccountInput[]; malformed: number; projectNames: string[] };
 
 export type MergeOutcome = {
   accounts: Account[];
@@ -37,17 +39,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function createExportPayload(accounts: readonly Account[], now: Date = new Date()): ExportPayload {
+export function createExportPayload(
+  accounts: readonly Account[], now: Date = new Date(), projects: readonly string[] = [],
+): ExportPayload {
+  const projectNames = normalizeProjectNames(projects);
   return {
     app: '2fa-local',
     version: 1,
     exportedAt: now.toISOString(),
     accounts: accounts.map(({ email, secret, label, project }) => ({ email, secret, ...(label ? { label } : {}), ...(project ? { project } : {}) })),
+    ...(projectNames.length ? { projects: projectNames } : {}),
   };
 }
 
-export function serializeExport(accounts: readonly Account[], now: Date = new Date()): string {
-  return JSON.stringify(createExportPayload(accounts, now), null, 2);
+export function serializeExport(
+  accounts: readonly Account[], now: Date = new Date(), projects: readonly string[] = [],
+): string {
+  return JSON.stringify(createExportPayload(accounts, now, projects), null, 2);
 }
 
 function trimOptionalText(value: unknown): string | undefined {
@@ -83,7 +91,7 @@ export function parseImportPayload(value: unknown): Result<ParsedImport> {
   if (value.accounts.length > 0 && entries.length === 0) {
     return { ok: false, message: 'Không có dòng nào đúng định dạng (cần email và secret).' };
   }
-  return { ok: true, value: { entries, malformed } };
+  return { ok: true, value: { entries, malformed, projectNames: normalizeProjectNames(value.projects) } };
 }
 
 export function parseImportText(text: string): Result<ParsedImport> {
@@ -220,10 +228,11 @@ export function buildShareBaseUrl(location: Pick<Location, 'origin' | 'pathname'
 }
 
 export async function encodeShareLink(
-  baseUrl: string, accounts: readonly Account[], now: Date = new Date(),
+  baseUrl: string, accounts: readonly Account[], now: Date = new Date(), projects: readonly string[] = [],
 ): Promise<ShareLinkResult> {
-  if (!accounts.length) return { ok: false, message: 'Chưa có tài khoản để chia sẻ.' };
-  const bytes = new TextEncoder().encode(JSON.stringify(createExportPayload(accounts, now)));
+  const projectNames = normalizeProjectNames(projects);
+  if (!accounts.length && !projectNames.length) return { ok: false, message: 'Chưa có tài khoản để chia sẻ.' };
+  const bytes = new TextEncoder().encode(JSON.stringify(createExportPayload(accounts, now, projectNames)));
   const plain = toBase64Url(bytes);
   let payload = `1j.${plain}`;
   const compressed = await gzipBytes(bytes);

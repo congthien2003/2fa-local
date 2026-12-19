@@ -309,12 +309,12 @@ describe('label UI and interaction feedback', () => {
     expect(root.querySelector('.account-label')).toBeNull();
   });
 
-  it('renders full label text without tooltips or a keyboard tab stop', () => {
+  it('renders full label text and a native tooltip without a keyboard tab stop', () => {
     const label = '<img src=x onerror=alert(1)>';
     mount([{ ...account, label }]);
     const badge = root.querySelector<HTMLElement>('.account-label')!;
     expect(badge.textContent).toBe(label);
-    expect(badge.hasAttribute('title')).toBe(false);
+    expect(badge.title).toBe(label);
     expect(badge.hasAttribute('tabindex')).toBe(false);
     expect(root.querySelector('.label-tooltip')).toBeNull();
     expect(root.querySelector('tbody img')).toBeNull();

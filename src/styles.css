@@ -61,10 +61,10 @@ button, input, .table-wrap { -webkit-tap-highlight-color: transparent; }
 .timer-track { width: 64px; height: 4px; overflow: hidden; border-radius: 999px; background: var(--accent-tint); }
 .timer-fill { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--accent); }
 .table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; table-layout: fixed; white-space: nowrap; text-align: left; }
+table { width: 100%; min-width: 720px; border-collapse: collapse; table-layout: fixed; white-space: nowrap; text-align: left; }
 .col-otp { width: 150px; }
 .col-actions { width: 76px; }
-.col-label { width: 132px; }
+.col-label { width: 200px; }
 .otp-cell { text-align: center; }
 .otp-heading { text-align: center; }
 th { padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 1.2px; }
@@ -133,13 +133,12 @@ tbody tr.is-editing { background: var(--accent-tint); box-shadow: inset 3px 0 va
 .timer.is-urgent .dot, .timer.is-urgent .timer-fill { background: #c27b22; }
 .label-heading { text-align: right; }
 .label-cell { position: relative; text-align: right; }
-.account-label { display: inline-block; max-width: 150px; vertical-align: middle; white-space: normal; overflow-wrap: anywhere; border: 1px solid var(--accent-border); border-radius: 999px; padding: 3px 8px; background: var(--accent-tint); color: var(--accent-hover); font: 11px/1.6 var(--mono); }
+.account-label { display: inline-block; max-width: 100%; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--accent-border); border-radius: 999px; padding: 2px 8px; background: var(--accent-tint); color: var(--accent-hover); font: 10px/1.4 var(--mono); }
 @media (max-width: 1000px) and (min-width: 721px) {
   form { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 720px) {
   form { grid-template-columns: 1fr; }
-  .account-label { max-width: 120px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

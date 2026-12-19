@@ -546,6 +546,7 @@ export function mountApp(root: HTMLElement): () => void {
         const badge = document.createElement('span');
         badge.className = 'account-label';
         badge.textContent = account.label;
+        badge.title = account.label;
         labelCell.append(badge);
       }
       row.append(email, secret, otpCell, actionCell, labelCell);

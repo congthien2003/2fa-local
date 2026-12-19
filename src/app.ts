@@ -1,5 +1,5 @@
 import {
-  AccountValidationError, STORAGE_KEY, addAccount, loadAccounts,
+  AccountValidationError, LABEL_COLORS, STORAGE_KEY, normalizeLabelColor, addAccount, loadAccounts,
   removeAccount, saveAccounts, updateAccount,
 } from './accounts';
 import type { Account, AccountInput, LoadResult } from './accounts';
@@ -27,15 +27,36 @@ export function mountApp(root: HTMLElement): () => void {
         <span class="badge"><span class="dot"></span>Lưu trên trình duyệt</span>
       </header>
       <div class="app-layout">
-      <aside class="project-sidebar" aria-label="Danh sách project">
-        <div class="sidebar-header"><span class="eyebrow">PROJECTS</span><button id="manage-projects" class="secondary" type="button">Quản lý project</button></div>
+      <aside id="projects" class="project-sidebar" aria-label="Danh sách project">
+        <div class="sidebar-header">
+          <button id="collapse-projects" class="icon-button" type="button" aria-controls="projects" aria-label="Thu gọn project" title="Thu gọn project"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+          <span class="eyebrow">PROJECTS</span>
+          <button id="manage-projects" class="secondary" type="button">Quản lý project</button>
+        </div>
         <nav id="project-nav" class="project-nav" aria-label="Chọn project"></nav>
       </aside>
       <section class="panel" aria-label="Quản lý tài khoản 2FA">
-        <div class="list-header"><span class="eyebrow">ACCOUNTS</span><div class="list-actions"><button id="open-share" class="secondary" type="button">Chia sẻ</button><button id="add-account" class="primary" type="button">+ Thêm tài khoản</button></div></div>
+        <div class="list-header">
+          <div class="list-title">
+            <button id="expand-projects" class="icon-button" type="button" aria-controls="projects" aria-label="Mở danh sách project" title="Mở danh sách project" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3zM9 5v14"/></svg></button>
+            <span class="eyebrow">ACCOUNTS</span>
+            <span id="active-project" hidden></span>
+          </div>
+          <div class="list-actions">
+            <button id="compact" class="icon-button" type="button" aria-label="Chế độ thu gọn dòng" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg></button>
+            <button id="open-share" class="secondary" type="button">Chia sẻ</button>
+            <button id="add-account" class="primary" type="button">+ Thêm tài khoản</button>
+          </div>
+        </div>
         <div class="toolbar">
           <span class="count">Tài khoản <span class="count-value">/ <span id="account-count">0</span></span></span>
-          <span class="timer"><span class="dot"></span><span>Đổi mã sau <span id="remaining">30</span> giây</span><span class="timer-track" aria-hidden="true"><span class="timer-fill"></span></span></span>
+          <span class="timer" role="timer">
+            <span class="sr-only">Đổi mã sau </span><span id="remaining">30</span><span class="sr-only"> giây</span>
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <circle cx="16" cy="16" r="14" class="timer-track"/>
+              <circle cx="16" cy="16" r="14" pathLength="100" class="timer-fill"/>
+            </svg>
+          </span>
         </div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Danh sách tài khoản; có thể cuộn ngang trên màn hình nhỏ">
           <table><colgroup><col class="col-email"><col class="col-key"><col class="col-otp"><col class="col-actions"><col class="col-label"></colgroup><thead><tr><th scope="col">EMAIL</th><th scope="col">KEY</th><th scope="col" class="otp-heading">MÃ OTP</th><th scope="col"><span class="sr-only">Thao tác</span></th><th scope="col" class="label-heading">LABEL</th></tr></thead><tbody></tbody></table>
@@ -57,6 +78,11 @@ export function mountApp(root: HTMLElement): () => void {
           </div>
           <div class="field"><label for="label">Label <span class="optional">· tùy chọn</span></label>
             <input id="label" name="label" type="text" maxlength="48" placeholder="UAT · Ví chính" aria-describedby="dialog-error" />
+            <div class="label-colors" role="radiogroup" aria-label="Màu label">
+              ${Object.entries(LABEL_COLORS).map(([color, name]) => `
+                <input type="radio" name="labelColor" value="${color}" data-color="${color}" aria-label="${name}" title="${name}" ${color === 'green' ? 'checked' : ''} />
+              `).join('')}
+            </div>
           </div>
           <div class="form-actions"><button class="primary" type="submit">+ Thêm tài khoản</button><button class="cancel" type="button">Hủy</button></div>
           <p id="dialog-error" class="error" role="alert" hidden></p>
@@ -64,7 +90,6 @@ export function mountApp(root: HTMLElement): () => void {
       </dialog>
       <p id="form-error" class="error page-error" role="alert" hidden></p>
       <p id="status" class="status" role="status" aria-live="polite"></p>
-      <footer><span>Bấm vào mã OTP để copy.</span><span>Dữ liệu riêng theo trình duyệt và domain.</span></footer>
       <dialog class="share-dialog" aria-labelledby="share-title">
         <div class="dialog-header"><div><div class="eyebrow">DATA / TRANSFER</div><h2 id="share-title">Chia sẻ dữ liệu</h2></div><button class="icon-button close-share" type="button" aria-label="Đóng popup chia sẻ"><span aria-hidden="true">×</span></button></div>
         <div class="share-body">
@@ -131,7 +156,13 @@ export function mountApp(root: HTMLElement): () => void {
   const tbody = find<HTMLTableSectionElement>('tbody');
   const count = find<HTMLSpanElement>('#account-count');
   const remaining = find<HTMLSpanElement>('#remaining');
-  const timerFill = find<HTMLSpanElement>('.timer-fill');
+  const timerFill = find<SVGCircleElement>('.timer-fill');
+  const layout = find<HTMLElement>('.app-layout');
+  const sidebar = find<HTMLElement>('#projects');
+  const collapse = find<HTMLButtonElement>('#collapse-projects');
+  const expand = find<HTMLButtonElement>('#expand-projects');
+  const activeProject = find<HTMLElement>('#active-project');
+  const compact = find<HTMLButtonElement>('#compact');
   const shareButton = find<HTMLButtonElement>('#open-share');
   const shareDialog = find<HTMLDialogElement>('.share-dialog');
   const closeShareButton = find<HTMLButtonElement>('.close-share');
@@ -174,6 +205,32 @@ export function mountApp(root: HTMLElement): () => void {
   let editingProjectKey: string | null = null;
   let projectOpener: HTMLElement | undefined;
   const otpButtons = new Map<string, HTMLButtonElement>();
+
+  function setPreference(key: 'collapsed' | 'compact', enabled?: boolean) {
+    const storageKey = '2fa-local.ui.' + key;
+    try {
+      if (enabled === undefined) enabled = localStorage.getItem(storageKey) === 'true';
+      else localStorage.setItem(storageKey, String(enabled));
+    } catch { /* Keep the current view usable without persistent storage. */ }
+    layout.classList.toggle('is-' + key, !!enabled);
+    if (key === 'collapsed') {
+      sidebar.hidden = !!enabled;
+      expand.hidden = !enabled;
+      activeProject.hidden = !enabled;
+    } else {
+      compact.setAttribute('aria-pressed', String(!!enabled));
+      compact.title = enabled ? 'Chiều cao dòng mặc định' : 'Thu gọn dòng';
+    }
+  }
+
+  function toggleSidebar() {
+    setPreference('collapsed', !sidebar.hidden);
+    (sidebar.hidden ? expand : collapse).focus();
+  }
+
+  function toggleCompact() {
+    setPreference('compact', !layout.classList.contains('is-compact'));
+  }
 
   function showError(message: string) {
     const visibleMessage = message || readOnlyError;
@@ -286,7 +343,10 @@ export function mountApp(root: HTMLElement): () => void {
     const fresh = freshAccounts();
     if (!fresh) return;
     try {
-      const input = { email: emailInput.value, secret: secretInput.value, label: labelInput.value, project: projectInput.value };
+      const input = {
+        email: emailInput.value, secret: secretInput.value, label: labelInput.value,
+        labelColor: normalizeLabelColor(new FormData(form).get('labelColor')), project: projectInput.value,
+      };
       const wasEditing = editingId !== undefined;
       const next = wasEditing
         ? updateAccount(fresh, editingId!, input)
@@ -316,6 +376,7 @@ export function mountApp(root: HTMLElement): () => void {
     emailInput.value = account.email;
     secretInput.value = account.secret;
     labelInput.value = account.label ?? '';
+    find<HTMLInputElement>(`input[name="labelColor"][value="${account.labelColor ?? 'green'}"]`).checked = true;
     projectInput.value = account.project ?? '';
     populateProjectSuggestions(fresh, loadProjectNames(window.localStorage));
     highlightEditing();
@@ -338,7 +399,7 @@ export function mountApp(root: HTMLElement): () => void {
     if (!latest) return;
     const current = latest.find((item) => item.id === id);
     if (!current || current.email !== account.email || current.secret !== account.secret
-      || current.label !== account.label || current.project !== account.project) {
+      || current.label !== account.label || current.labelColor !== account.labelColor || current.project !== account.project) {
       showError('Tài khoản đã thay đổi ở tab khác. Hãy kiểm tra lại trước khi xóa.');
       return;
     }
@@ -449,7 +510,11 @@ export function mountApp(root: HTMLElement): () => void {
         button.append(nameElement, badge);
         button.setAttribute('aria-label', `${label} · ${count} tài khoản`);
       }
-      if (selectedProjectKey === key) button.setAttribute('aria-current', 'true');
+      if (selectedProjectKey === key) {
+        button.setAttribute('aria-current', 'true');
+        activeProject.textContent = label;
+        activeProject.title = label;
+      }
       button.addEventListener('click', () => {
         selectedProjectKey = key;
         renderAccounts();
@@ -545,6 +610,7 @@ export function mountApp(root: HTMLElement): () => void {
       if (account.label) {
         const badge = document.createElement('span');
         badge.className = 'account-label';
+        badge.dataset.color = account.labelColor ?? 'green';
         badge.textContent = account.label;
         badge.title = account.label;
         labelCell.append(badge);
@@ -571,11 +637,14 @@ export function mountApp(root: HTMLElement): () => void {
 
   function refreshClock() {
     if (!alive) return;
-    const { counter, remainingSeconds } = getTimeStep(Date.now());
+    const now = Date.now();
+    const { counter, remainingSeconds } = getTimeStep(now);
     const text = String(remainingSeconds);
     if (remaining.textContent !== text) remaining.textContent = text;
     timerElement.classList.toggle('is-urgent', remainingSeconds <= 5);
-    timerFill.style.width = `${remainingSeconds / 30 * 100}%`;
+    timerElement.classList.toggle('is-warning', remainingSeconds <= 10 && remainingSeconds > 5);
+    timerFill.style.transitionDuration = activeCounter === counter ? '' : '0s';
+    timerFill.style.strokeDashoffset = String((now % 30_000) / 300);
     if (activeCounter === counter) return;
     activeCounter = counter;
     clearCopyFeedback();
@@ -1112,6 +1181,11 @@ export function mountApp(root: HTMLElement): () => void {
     void onFileChange();
   }
 
+  setPreference('collapsed');
+  setPreference('compact');
+  collapse.addEventListener('click', toggleSidebar);
+  expand.addEventListener('click', toggleSidebar);
+  compact.addEventListener('click', toggleCompact);
   const initial = readStorage();
   if (initial.ok) {
     accounts = initial.accounts;
@@ -1151,6 +1225,9 @@ export function mountApp(root: HTMLElement): () => void {
     revision++;
     copyRequest++;
     window.clearInterval(timer);
+    collapse.removeEventListener('click', toggleSidebar);
+    expand.removeEventListener('click', toggleSidebar);
+    compact.removeEventListener('click', toggleCompact);
     clearCopyFeedback();
     if (dialog.open) dialog.close();
     if (shareDialog.open) shareDialog.close();

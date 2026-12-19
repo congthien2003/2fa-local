@@ -1,4 +1,4 @@
-import { validateAccount } from './accounts';
+import { accountFields, normalizeLabelColor, validateAccount } from './accounts';
 import type { Account, AccountInput } from './accounts';
 import { normalizeProjectNames } from './projects';
 import { normalizeSecret } from './totp';
@@ -47,7 +47,7 @@ export function createExportPayload(
     app: '2fa-local',
     version: 1,
     exportedAt: now.toISOString(),
-    accounts: accounts.map(({ email, secret, label, project }) => ({ email, secret, ...(label ? { label } : {}), ...(project ? { project } : {}) })),
+    accounts: accounts.map(accountFields),
     ...(projectNames.length ? { projects: projectNames } : {}),
   };
 }
@@ -85,6 +85,7 @@ export function parseImportPayload(value: unknown): Result<ParsedImport> {
     }
     entries.push({
       email: item.email, secret: item.secret,
+      labelColor: normalizeLabelColor(item.labelColor),
       label: trimOptionalText(item.label), project: trimOptionalText(item.project),
     });
   }
@@ -137,6 +138,7 @@ export function mergeAccounts(
     let normalized: AccountInput;
     try {
       normalized = validateAccount({
+        labelColor: entry.labelColor,
         email, secret, label: trimOptionalText(entry.label), project: trimOptionalText(entry.project),
       }, merged);
     } catch {

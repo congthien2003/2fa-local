@@ -29,6 +29,22 @@ describe('export payload', () => {
     expect(serializeExport([first])).toContain('\n  "version": 1');
   });
 
+  it('carries the registered project list on export and parses it tolerantly on import', () => {
+    const payload = createExportPayload([first], new Date(), ['  Project A ', 'Empty', 'project a']);
+    expect(payload.projects).toEqual(['Project A', 'Empty']);
+    expect(createExportPayload([first])).not.toHaveProperty('projects');
+    const parsed = parseImportText(JSON.stringify({
+      version: 1,
+      projects: ['Imported', 42, 'x'.repeat(60), 'imported', '  '],
+      accounts: [{ email: 'p@example.com', secret: 'MY' }],
+    }));
+    expect(parsed).toMatchObject({ ok: true, value: { projectNames: ['Imported', 'x'.repeat(48)] } });
+    const noList = parseImportText(JSON.stringify({
+      version: 1, projects: 'Project A', accounts: [{ email: 'p@example.com', secret: 'MY' }],
+    }));
+    expect(noList).toMatchObject({ ok: true, value: { projectNames: [] } });
+  });
+
   it('keeps projects on export, parse and merge, truncating long ones like labels', () => {
     const payload = createExportPayload([second]);
     expect(payload.accounts[0]).toEqual({ email: second.email, secret: second.secret, label: 'UAT', project: 'Project A' });
@@ -48,6 +64,7 @@ describe('export payload', () => {
           { email: 'q@example.com', secret: 'MY', project: 'x'.repeat(48) },
         ],
         malformed: 1,
+        projectNames: [],
       },
     });
     if (!parsed.ok) return;
@@ -62,10 +79,10 @@ describe('import parsing', () => {
     const exported = parseImportText(JSON.stringify(createExportPayload([first, second])));
     expect(exported).toEqual({
       ok: true,
-      value: { entries: [{ email: first.email, secret: first.secret }, { email: second.email, secret: second.secret, label: 'UAT', project: 'Project A' }], malformed: 0 },
+      value: { entries: [{ email: first.email, secret: first.secret }, { email: second.email, secret: second.secret, label: 'UAT', project: 'Project A' }], malformed: 0, projectNames: [] },
     });
     expect(parseImportText(JSON.stringify({ version: 1, accounts: [first] }))).toEqual({
-      ok: true, value: { entries: [{ email: first.email, secret: first.secret }], malformed: 0 },
+      ok: true, value: { entries: [{ email: first.email, secret: first.secret }], malformed: 0, projectNames: [] },
     });
   });
 
@@ -74,7 +91,7 @@ describe('import parsing', () => {
       version: 1,
       accounts: [{ email: first.email, secret: first.secret }, { email: 5 }, 'nope', { email: 'x@y.z' }],
     }));
-    expect(result).toEqual({ ok: true, value: { entries: [{ email: first.email, secret: first.secret }], malformed: 3 } });
+    expect(result).toEqual({ ok: true, value: { entries: [{ email: first.email, secret: first.secret }], malformed: 3, projectNames: [] } });
   });
 
   it('rejects invalid JSON, unsupported versions, foreign apps and missing lists', () => {
@@ -95,7 +112,7 @@ describe('import parsing', () => {
     expect(parseImportPayload({ version: 1, accounts: many }))
       .toEqual({ ok: false, message: `Mỗi lần chỉ nhập tối đa ${MAX_IMPORT_ENTRIES} tài khoản.` });
     expect(parseImportText('x'.repeat(MAX_IMPORT_BYTES + 1))).toMatchObject({ ok: false });
-    expect(parseImportPayload({ version: 1, accounts: [] })).toEqual({ ok: true, value: { entries: [], malformed: 0 } });
+    expect(parseImportPayload({ version: 1, accounts: [] })).toEqual({ ok: true, value: { entries: [], malformed: 0, projectNames: [] } });
   });
 });
 

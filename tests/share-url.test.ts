@@ -48,8 +48,25 @@ describe('share link encoding', () => {
           { email: second.email, secret: second.secret },
         ],
         malformed: 0,
+        projectNames: [],
       },
     });
+  });
+
+  it('round-trips registered project names through a share link', async () => {
+    const result = await encodeShareLink('', [first], undefined, ['Project A', 'Empty']);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const decoded = await decodeShareLink(hashOf(result.url));
+    expect(decoded).toMatchObject({ ok: true, value: { projectNames: ['Project A', 'Empty'] } });
+  });
+
+  it('shares a projects-only payload with no accounts', async () => {
+    const result = await encodeShareLink('', [], undefined, ['Empty']);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const decoded = await decodeShareLink(hashOf(result.url));
+    expect(decoded).toMatchObject({ ok: true, value: { entries: [], projectNames: ['Empty'] } });
   });
 
   it('falls back to the unencoded-prefix marker when compression is unavailable', async () => {

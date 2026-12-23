@@ -1,9 +1,15 @@
 import {
-  AccountValidationError, STORAGE_KEY, addAccount, loadAccounts,
+  AccountValidationError, LABEL_COLORS, STORAGE_KEY, normalizeLabelColor, addAccount, loadAccounts,
   removeAccount, saveAccounts, updateAccount,
 } from './accounts';
 import type { Account, AccountInput, LoadResult } from './accounts';
-import { groupAccounts, projectGroupKey } from './groups';
+import {
+  addProject, clearProject, projectGroupKey, projectGroups, renameProject,
+} from './groups';
+import type { AccountGroup } from './groups';
+import {
+  PROJECTS_STORAGE_KEY, loadProjectNames, mergeProjectNames, saveProjectNames,
+} from './projects';
 import {
   MAX_IMPORT_BYTES, SHARE_PARAM, buildShareBaseUrl, decodeShareLink, encodeShareLink,
   mergeAccounts, parseImportText, serializeExport,
@@ -20,16 +26,43 @@ export function mountApp(root: HTMLElement): () => void {
         <div><h1>2FA Local<span class="accent">.</span></h1><p>Các tài khoản test, ở cùng một chỗ.</p></div>
         <span class="badge"><span class="dot"></span>Lưu trên trình duyệt</span>
       </header>
+      <div class="app-layout">
+      <aside id="projects" class="project-sidebar" aria-label="Danh sách project">
+        <div class="sidebar-header">
+          <button id="collapse-projects" class="icon-button" type="button" aria-controls="projects" aria-label="Thu gọn project" title="Thu gọn project"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+          <span class="eyebrow">PROJECTS</span>
+          <button id="manage-projects" class="secondary" type="button">Quản lý project</button>
+        </div>
+        <nav id="project-nav" class="project-nav" aria-label="Chọn project"></nav>
+      </aside>
       <section class="panel" aria-label="Quản lý tài khoản 2FA">
-        <div class="list-header"><span class="eyebrow">ACCOUNTS</span><div class="list-actions"><button id="open-share" class="secondary" type="button">Chia sẻ</button><button id="add-account" class="primary" type="button">+ Thêm tài khoản</button></div></div>
+        <div class="list-header">
+          <div class="list-title">
+            <button id="expand-projects" class="icon-button" type="button" aria-controls="projects" aria-label="Mở danh sách project" title="Mở danh sách project" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3zM9 5v14"/></svg></button>
+            <span class="eyebrow">ACCOUNTS</span>
+            <span id="active-project" hidden></span>
+          </div>
+          <div class="list-actions">
+            <button id="compact" class="icon-button" type="button" aria-label="Chế độ thu gọn dòng" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg></button>
+            <button id="open-share" class="secondary" type="button">Chia sẻ</button>
+            <button id="add-account" class="primary" type="button">+ Thêm tài khoản</button>
+          </div>
+        </div>
         <div class="toolbar">
           <span class="count">Tài khoản <span class="count-value">/ <span id="account-count">0</span></span></span>
-          <span class="timer"><span class="dot"></span><span>Đổi mã sau <span id="remaining">30</span> giây</span><span class="timer-track" aria-hidden="true"><span class="timer-fill"></span></span></span>
+          <span class="timer" role="timer">
+            <span class="sr-only">Đổi mã sau </span><span id="remaining">30</span><span class="sr-only"> giây</span>
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <circle cx="16" cy="16" r="14" class="timer-track"/>
+              <circle cx="16" cy="16" r="14" pathLength="100" class="timer-fill"/>
+            </svg>
+          </span>
         </div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Danh sách tài khoản; có thể cuộn ngang trên màn hình nhỏ">
-          <table><thead><tr><th scope="col">EMAIL</th><th scope="col">KEY</th><th scope="col">MÃ OTP</th><th scope="col"><span class="sr-only">Thao tác</span></th><th scope="col" class="label-heading">LABEL</th></tr></thead><tbody></tbody></table>
+          <table><colgroup><col class="col-email"><col class="col-key"><col class="col-otp"><col class="col-actions"><col class="col-label"></colgroup><thead><tr><th scope="col">EMAIL</th><th scope="col">KEY</th><th scope="col" class="otp-heading">MÃ OTP</th><th scope="col"><span class="sr-only">Thao tác</span></th><th scope="col" class="label-heading">LABEL</th></tr></thead><tbody></tbody></table>
         </div>
       </section>
+      </div>
       <dialog class="account-dialog" aria-labelledby="dialog-title">
         <div class="dialog-header"><div><div class="eyebrow">ACCOUNT / CONFIG</div><h2 id="dialog-title">Thêm tài khoản</h2></div><button class="icon-button close-dialog" type="button" aria-label="Đóng popup"><span aria-hidden="true">×</span></button></div>
         <form id="account-form" novalidate autocomplete="off">
@@ -45,6 +78,11 @@ export function mountApp(root: HTMLElement): () => void {
           </div>
           <div class="field"><label for="label">Label <span class="optional">· tùy chọn</span></label>
             <input id="label" name="label" type="text" maxlength="48" placeholder="UAT · Ví chính" aria-describedby="dialog-error" />
+            <div class="label-colors" role="radiogroup" aria-label="Màu label">
+              ${Object.entries(LABEL_COLORS).map(([color, name]) => `
+                <input type="radio" name="labelColor" value="${color}" data-color="${color}" aria-label="${name}" title="${name}" ${color === 'green' ? 'checked' : ''} />
+              `).join('')}
+            </div>
           </div>
           <div class="form-actions"><button class="primary" type="submit">+ Thêm tài khoản</button><button class="cancel" type="button">Hủy</button></div>
           <p id="dialog-error" class="error" role="alert" hidden></p>
@@ -52,7 +90,6 @@ export function mountApp(root: HTMLElement): () => void {
       </dialog>
       <p id="form-error" class="error page-error" role="alert" hidden></p>
       <p id="status" class="status" role="status" aria-live="polite"></p>
-      <footer><span>Bấm vào mã OTP để copy.</span><span>Dữ liệu riêng theo trình duyệt và domain.</span></footer>
       <dialog class="share-dialog" aria-labelledby="share-title">
         <div class="dialog-header"><div><div class="eyebrow">DATA / TRANSFER</div><h2 id="share-title">Chia sẻ dữ liệu</h2></div><button class="icon-button close-share" type="button" aria-label="Đóng popup chia sẻ"><span aria-hidden="true">×</span></button></div>
         <div class="share-body">
@@ -75,6 +112,21 @@ export function mountApp(root: HTMLElement): () => void {
             <div class="share-actions"><button id="apply-link" class="primary" type="button">Nhập từ link</button><button id="dismiss-link" class="secondary" type="button">Bỏ qua</button></div>
           </section>
           <p id="share-message" class="share-message" role="status" aria-live="polite"></p>
+        </div>
+      </dialog>
+      <dialog class="project-dialog" aria-labelledby="projects-title">
+        <div class="dialog-header"><div><div class="eyebrow">PROJECTS / MANAGE</div><h2 id="projects-title">Quản lý project</h2></div><button class="icon-button close-projects" type="button" aria-label="Đóng quản lý project"><span aria-hidden="true">×</span></button></div>
+        <div class="project-manage-body">
+          <form id="create-project-form" class="create-project-form">
+            <label for="new-project-name">Project mới</label>
+            <div class="create-project-row">
+              <input id="new-project-name" name="new-project-name" type="text" placeholder="Project A" autocomplete="off" spellcheck="false" />
+              <button class="primary" type="submit">Thêm project</button>
+            </div>
+          </form>
+          <div id="project-list" class="project-list"></div>
+          <p id="project-message" class="share-message" role="status" aria-live="polite"></p>
+          <p id="project-error" class="error" role="alert" hidden></p>
         </div>
       </dialog>
     </main>`;
@@ -104,7 +156,13 @@ export function mountApp(root: HTMLElement): () => void {
   const tbody = find<HTMLTableSectionElement>('tbody');
   const count = find<HTMLSpanElement>('#account-count');
   const remaining = find<HTMLSpanElement>('#remaining');
-  const timerFill = find<HTMLSpanElement>('.timer-fill');
+  const timerFill = find<SVGCircleElement>('.timer-fill');
+  const layout = find<HTMLElement>('.app-layout');
+  const sidebar = find<HTMLElement>('#projects');
+  const collapse = find<HTMLButtonElement>('#collapse-projects');
+  const expand = find<HTMLButtonElement>('#expand-projects');
+  const activeProject = find<HTMLElement>('#active-project');
+  const compact = find<HTMLButtonElement>('#compact');
   const shareButton = find<HTMLButtonElement>('#open-share');
   const shareDialog = find<HTMLDialogElement>('.share-dialog');
   const closeShareButton = find<HTMLButtonElement>('.close-share');
@@ -119,6 +177,16 @@ export function mountApp(root: HTMLElement): () => void {
   const applyLinkButton = find<HTMLButtonElement>('#apply-link');
   const dismissLinkButton = find<HTMLButtonElement>('#dismiss-link');
   const shareMessage = find<HTMLParagraphElement>('#share-message');
+  const projectNav = find<HTMLElement>('#project-nav');
+  const manageProjectsButton = find<HTMLButtonElement>('#manage-projects');
+  const projectDialog = find<HTMLDialogElement>('.project-dialog');
+  const closeProjectsButton = find<HTMLButtonElement>('.close-projects');
+  const createProjectForm = find<HTMLFormElement>('#create-project-form');
+  const newProjectNameInput = find<HTMLInputElement>('#new-project-name');
+  const createProjectButton = find<HTMLButtonElement>('#create-project-form [type=submit]');
+  const projectList = find<HTMLElement>('#project-list');
+  const projectMessage = find<HTMLParagraphElement>('#project-message');
+  const projectError = find<HTMLParagraphElement>('#project-error');
 
   let accounts: Account[] = [];
   let editingId: string | undefined;
@@ -131,8 +199,38 @@ export function mountApp(root: HTMLElement): () => void {
   let shareOpener: HTMLElement | undefined;
   let pendingImport: AccountInput[] | null = null;
   let pendingMalformed = 0;
+  let pendingProjectNames: string[] = [];
+  let projectNames: string[] = [];
+  let selectedProjectKey: string | null = null;
+  let editingProjectKey: string | null = null;
+  let projectOpener: HTMLElement | undefined;
   const otpButtons = new Map<string, HTMLButtonElement>();
-  const groupOpenState = new Map<string, boolean>();
+
+  function setPreference(key: 'collapsed' | 'compact', enabled?: boolean) {
+    const storageKey = '2fa-local.ui.' + key;
+    try {
+      if (enabled === undefined) enabled = localStorage.getItem(storageKey) === 'true';
+      else localStorage.setItem(storageKey, String(enabled));
+    } catch { /* Keep the current view usable without persistent storage. */ }
+    layout.classList.toggle('is-' + key, !!enabled);
+    if (key === 'collapsed') {
+      sidebar.hidden = !!enabled;
+      expand.hidden = !enabled;
+      activeProject.hidden = !enabled;
+    } else {
+      compact.setAttribute('aria-pressed', String(!!enabled));
+      compact.title = enabled ? 'Chiều cao dòng mặc định' : 'Thu gọn dòng';
+    }
+  }
+
+  function toggleSidebar() {
+    setPreference('collapsed', !sidebar.hidden);
+    (sidebar.hidden ? expand : collapse).focus();
+  }
+
+  function toggleCompact() {
+    setPreference('compact', !layout.classList.contains('is-compact'));
+  }
 
   function showError(message: string) {
     const visibleMessage = message || readOnlyError;
@@ -177,8 +275,8 @@ export function mountApp(root: HTMLElement): () => void {
     projectInput.removeAttribute('aria-invalid');
   }
 
-  function populateProjectSuggestions(source: readonly Account[]) {
-    const options = groupAccounts(source)
+  function populateProjectSuggestions(source: readonly Account[], registeredNames: readonly string[]) {
+    const options = projectGroups(source, registeredNames)
       .filter((group) => group.name !== null)
       .map((group) => {
         const option = document.createElement('option');
@@ -245,13 +343,16 @@ export function mountApp(root: HTMLElement): () => void {
     const fresh = freshAccounts();
     if (!fresh) return;
     try {
-      const input = { email: emailInput.value, secret: secretInput.value, label: labelInput.value, project: projectInput.value };
+      const input = {
+        email: emailInput.value, secret: secretInput.value, label: labelInput.value,
+        labelColor: normalizeLabelColor(new FormData(form).get('labelColor')), project: projectInput.value,
+      };
       const wasEditing = editingId !== undefined;
       const next = wasEditing
         ? updateAccount(fresh, editingId!, input)
         : addAccount(fresh, input, crypto.randomUUID());
       const saved = wasEditing ? next.find((item) => item.id === editingId) : next[next.length - 1];
-      if (saved) groupOpenState.set(projectGroupKey(saved.project), true);
+      if (saved) selectedProjectKey = projectGroupKey(saved.project);
       commit(next, wasEditing ? 'Đã lưu thay đổi.' : 'Đã thêm tài khoản.');
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Không thể lưu tài khoản.');
@@ -275,8 +376,9 @@ export function mountApp(root: HTMLElement): () => void {
     emailInput.value = account.email;
     secretInput.value = account.secret;
     labelInput.value = account.label ?? '';
+    find<HTMLInputElement>(`input[name="labelColor"][value="${account.labelColor ?? 'green'}"]`).checked = true;
     projectInput.value = account.project ?? '';
-    populateProjectSuggestions(fresh);
+    populateProjectSuggestions(fresh, loadProjectNames(window.localStorage));
     highlightEditing();
     submitButton.textContent = 'Lưu thay đổi';
     cancelButton.hidden = false;
@@ -297,7 +399,7 @@ export function mountApp(root: HTMLElement): () => void {
     if (!latest) return;
     const current = latest.find((item) => item.id === id);
     if (!current || current.email !== account.email || current.secret !== account.secret
-      || current.label !== account.label || current.project !== account.project) {
+      || current.label !== account.label || current.labelColor !== account.labelColor || current.project !== account.project) {
       showError('Tài khoản đã thay đổi ở tab khác. Hãy kiểm tra lại trước khi xóa.');
       return;
     }
@@ -387,10 +489,52 @@ export function mountApp(root: HTMLElement): () => void {
     }
   }
 
+  function renderSidebar(groups: readonly AccountGroup[]) {
+    const buttons: HTMLButtonElement[] = [];
+    const makeButton = (label: string, count: number, key: string | null) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'project-nav-item';
+      button.dataset.navKind = key === null ? 'all' : 'project';
+      if (key !== null) button.dataset.groupKey = key;
+      if (key === null) {
+        button.textContent = `${count} tài khoản`;
+        button.setAttribute('aria-label', `${label} · ${count} tài khoản`);
+      } else {
+        const nameElement = document.createElement('span');
+        nameElement.className = 'project-nav-name';
+        nameElement.textContent = label;
+        const badge = document.createElement('span');
+        badge.className = `project-count-badge${count === 0 ? ' is-zero' : ''}`;
+        badge.textContent = String(count);
+        button.append(nameElement, badge);
+        button.setAttribute('aria-label', `${label} · ${count} tài khoản`);
+      }
+      if (selectedProjectKey === key) {
+        button.setAttribute('aria-current', 'true');
+        activeProject.textContent = label;
+        activeProject.title = label;
+      }
+      button.addEventListener('click', () => {
+        selectedProjectKey = key;
+        renderAccounts();
+      });
+      buttons.push(button);
+    };
+    makeButton('Tất cả tài khoản', accounts.length, null);
+    for (const group of groups) {
+      makeButton(group.name ?? 'Chưa phân loại', group.accounts.length, group.key);
+    }
+    projectNav.replaceChildren(...buttons);
+  }
+
   function renderAccounts() {
     const focusedAction = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusedId = focusedAction?.closest<HTMLTableRowElement>('tr[data-account-id]')?.dataset.accountId;
     const actionName = focusedAction?.dataset.action;
+    const focusedNav = focusedAction?.classList.contains('project-nav-item')
+      ? { kind: focusedAction.dataset.navKind ?? '', key: focusedAction.dataset.groupKey ?? '' }
+      : null;
     clearCopyFeedback();
     otpButtons.clear();
     tbody.replaceChildren();
@@ -404,45 +548,34 @@ export function mountApp(root: HTMLElement): () => void {
       row.append(cell);
       tbody.append(row);
     }
-    const groups = groupAccounts(accounts);
-    const groupKeys = new Set(groups.map((group) => group.key));
-    for (const key of [...groupOpenState.keys()]) {
-      if (!groupKeys.has(key)) groupOpenState.delete(key);
+    const groups = projectGroups(accounts, projectNames);
+    if (selectedProjectKey !== null && !groups.some((group) => group.key === selectedProjectKey)) {
+      selectedProjectKey = null;
     }
-    groups.forEach((group, groupIndex) => {
-      const open = groupOpenState.get(group.key) ?? groupIndex === 0;
-      const headerRow = document.createElement('tr');
-      headerRow.className = 'project-group-row';
-      const headerCell = document.createElement('td');
-      headerCell.colSpan = 5;
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'group-toggle';
-      toggle.dataset.groupKey = group.key;
-      toggle.setAttribute('aria-expanded', String(open));
-      toggle.textContent = `${group.name ?? 'Chưa phân loại'} · ${group.accounts.length} tài khoản`;
-      toggle.addEventListener('click', () => {
-        const nextOpen = !(groupOpenState.get(group.key) ?? groupIndex === 0);
-        groupOpenState.set(group.key, nextOpen);
-        toggle.setAttribute('aria-expanded', String(nextOpen));
-        for (const rowElement of tbody.querySelectorAll<HTMLTableRowElement>('tr[data-group-key]')) {
-          if (rowElement.dataset.groupKey === group.key) rowElement.hidden = !nextOpen;
-        }
-      });
-      headerCell.append(toggle);
-      headerRow.append(headerCell);
-      tbody.append(headerRow);
-      for (const account of group.accounts) {
+    renderSidebar(groups);
+    const visible = selectedProjectKey === null
+      ? accounts
+      : groups.find((group) => group.key === selectedProjectKey)?.accounts ?? [];
+    if (accounts.length && !visible.length) {
+      const cell = document.createElement('td');
+      cell.colSpan = 5;
+      cell.className = 'empty';
+      cell.textContent = 'Chưa có tài khoản trong project này. Bấm Thêm tài khoản để bắt đầu.';
+      const row = document.createElement('tr');
+      row.append(cell);
+      tbody.append(row);
+    }
+    for (const account of visible) {
       const row = document.createElement('tr');
       row.dataset.accountId = account.id;
-      row.dataset.groupKey = group.key;
-      row.hidden = !open;
       const email = document.createElement('td');
+      email.className = 'account-email';
       email.textContent = account.email;
       const secret = document.createElement('td');
       secret.className = 'secret';
       secret.textContent = account.secret;
       const otpCell = document.createElement('td');
+      otpCell.className = 'otp-cell';
       const otpButton = document.createElement('button');
       otpButton.type = 'button';
       otpButton.className = 'otp';
@@ -477,20 +610,24 @@ export function mountApp(root: HTMLElement): () => void {
       if (account.label) {
         const badge = document.createElement('span');
         badge.className = 'account-label';
+        badge.dataset.color = account.labelColor ?? 'green';
         badge.textContent = account.label;
+        badge.title = account.label;
         labelCell.append(badge);
       }
       row.append(email, secret, otpCell, actionCell, labelCell);
       tbody.append(row);
-      }
-    });
+    }
     if (!dialog.open && focusedId && actionName) {
-      const replacement = [...tbody.querySelectorAll<HTMLElement>('[data-action]')].find((element) => {
-        const rowElement = element.closest<HTMLTableRowElement>('tr');
-        return element.dataset.action === actionName
-          && rowElement?.dataset.accountId === focusedId && !rowElement.hidden;
-      });
+      const replacement = [...tbody.querySelectorAll<HTMLElement>('[data-action]')].find((element) =>
+        element.dataset.action === actionName
+        && element.closest<HTMLTableRowElement>('tr')?.dataset.accountId === focusedId);
       (replacement ?? addButton).focus();
+    } else if (!dialog.open && focusedNav) {
+      const replacementNav = [...projectNav.querySelectorAll<HTMLButtonElement>('.project-nav-item')]
+        .find((button) => button.dataset.navKind === focusedNav.kind
+          && (focusedNav.kind === 'all' || button.dataset.groupKey === focusedNav.key));
+      (replacementNav ?? addButton).focus();
     }
     highlightEditing();
     updateShareAvailability();
@@ -500,11 +637,14 @@ export function mountApp(root: HTMLElement): () => void {
 
   function refreshClock() {
     if (!alive) return;
-    const { counter, remainingSeconds } = getTimeStep(Date.now());
+    const now = Date.now();
+    const { counter, remainingSeconds } = getTimeStep(now);
     const text = String(remainingSeconds);
     if (remaining.textContent !== text) remaining.textContent = text;
     timerElement.classList.toggle('is-urgent', remainingSeconds <= 5);
-    timerFill.style.width = `${remainingSeconds / 30 * 100}%`;
+    timerElement.classList.toggle('is-warning', remainingSeconds <= 10 && remainingSeconds > 5);
+    timerFill.style.transitionDuration = activeCounter === counter ? '' : '0s';
+    timerFill.style.strokeDashoffset = String((now % 30_000) / 300);
     if (activeCounter === counter) return;
     activeCounter = counter;
     clearCopyFeedback();
@@ -521,7 +661,7 @@ export function mountApp(root: HTMLElement): () => void {
     const fresh = freshAccounts();
     if (!fresh) return;
     resetForm();
-    populateProjectSuggestions(fresh);
+    populateProjectSuggestions(fresh, loadProjectNames(window.localStorage));
     opener = addButton;
     dialogTitle.textContent = 'Thêm tài khoản';
     showError('');
@@ -533,12 +673,25 @@ export function mountApp(root: HTMLElement): () => void {
   function onDialogCancel(event: Event) { event.preventDefault(); onCancel(); }
 
   function onStorage(event: StorageEvent) {
+    if (event.key === PROJECTS_STORAGE_KEY) {
+      try { if (event.storageArea && event.storageArea !== window.localStorage) return; }
+      catch { lockWrites('Không thể truy cập localStorage.'); return; }
+      projectNames = loadProjectNames(window.localStorage);
+      renderAccounts();
+      if (projectDialog.open) {
+        editingProjectKey = null;
+        renderProjectList();
+      }
+      announce('Danh sách project đã cập nhật từ tab khác.');
+      return;
+    }
     if (event.key !== STORAGE_KEY && event.key !== null) return;
     try { if (event.storageArea && event.storageArea !== window.localStorage) return; }
     catch { lockWrites('Không thể truy cập localStorage.'); return; }
     const result = readStorage();
     if (!result.ok) { lockWrites(result.message); return; }
     accounts = result.accounts;
+    projectNames = loadProjectNames(window.localStorage);
     readOnlyError = '';
     submitButton.disabled = false;
     addButton.disabled = false;
@@ -546,7 +699,11 @@ export function mountApp(root: HTMLElement): () => void {
     copyRequest++;
     resetForm();
     renderAccounts();
-    if (pendingImport) previewLinkImport(pendingImport, pendingMalformed);
+    if (projectDialog.open) {
+      editingProjectKey = null;
+      renderProjectList();
+    }
+    if (pendingImport) previewLinkImport(pendingImport, pendingMalformed, pendingProjectNames);
     announce('Dữ liệu đã cập nhật từ tab khác. Mọi thay đổi đang sửa đã được hủy.');
   }
 
@@ -558,11 +715,14 @@ export function mountApp(root: HTMLElement): () => void {
   function updateShareAvailability() {
     const blocked = Boolean(readOnlyError);
     for (const exportButton of [downloadExportButton, copyExportButton, copyLinkButton]) {
-      exportButton.disabled = blocked || accounts.length === 0;
+      exportButton.disabled = blocked || (accounts.length === 0 && projectNames.length === 0);
     }
     applyTextButton.disabled = blocked;
     importFile.disabled = blocked;
     applyLinkButton.disabled = blocked || pendingImport === null;
+    manageProjectsButton.disabled = blocked;
+    createProjectButton.disabled = blocked;
+    newProjectNameInput.disabled = blocked;
   }
 
   function openShareDialog(trigger: HTMLElement) {
@@ -575,6 +735,7 @@ export function mountApp(root: HTMLElement): () => void {
   function hideLinkPreview() {
     pendingImport = null;
     pendingMalformed = 0;
+    pendingProjectNames = [];
     linkPreview.hidden = true;
     linkPreviewCount.textContent = '';
     updateShareAvailability();
@@ -597,6 +758,204 @@ export function mountApp(root: HTMLElement): () => void {
     hideLinkPreview();
   }
 
+  function showProjectError(message: string) {
+    projectError.textContent = message;
+    projectError.hidden = !message;
+    if (message) {
+      projectMessage.textContent = '';
+      projectMessage.classList.remove('is-error');
+    }
+  }
+
+  function setProjectMessage(message: string) {
+    projectMessage.textContent = message;
+    projectMessage.classList.remove('is-error');
+    if (message) {
+      projectError.textContent = '';
+      projectError.hidden = true;
+    }
+  }
+
+  function renderProjectList() {
+    const disabled = Boolean(readOnlyError);
+    const rows: HTMLElement[] = [];
+    for (const group of projectGroups(accounts, projectNames)) {
+      if (group.name === null) continue;
+      const row = document.createElement('div');
+      row.className = 'project-row';
+      const count = document.createElement('span');
+      count.className = 'project-row-count';
+      count.textContent = `${group.accounts.length} tài khoản`;
+      const makeButton = (action: string, text: string) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'secondary';
+        button.dataset.projectAction = action;
+        button.dataset.projectKey = group.key;
+        button.textContent = text;
+        button.disabled = disabled;
+        return button;
+      };
+      if (editingProjectKey === group.key) {
+        const renameInput = document.createElement('input');
+        renameInput.type = 'text';
+        renameInput.className = 'project-rename-input';
+        renameInput.value = group.name;
+        renameInput.autocomplete = 'off';
+        renameInput.spellcheck = false;
+        renameInput.setAttribute('aria-label', `Tên project ${group.name}`);
+        row.append(renameInput, makeButton('save', 'Lưu'), makeButton('cancel', 'Hủy'), count);
+      } else {
+        const nameElement = document.createElement('span');
+        nameElement.className = 'project-row-name';
+        nameElement.textContent = group.name;
+        row.append(nameElement, count, makeButton('rename', 'Đổi tên'), makeButton('delete', 'Xoá'));
+      }
+      rows.push(row);
+    }
+    projectList.replaceChildren(...rows);
+  }
+
+  function persistProjectUpdate(
+    nextAccounts: Account[] | null, nextNames: string[], successMessage: string,
+  ): boolean {
+    if (nextAccounts) {
+      try {
+        saveAccounts(window.localStorage, nextAccounts);
+      } catch (error) {
+        showProjectError(error instanceof Error ? error.message : 'Không thể lưu tài khoản.');
+        return false;
+      }
+      accounts = nextAccounts;
+    }
+    try {
+      saveProjectNames(window.localStorage, nextNames);
+    } catch (error) {
+      projectNames = nextNames;
+      revision++;
+      copyRequest++;
+      editingProjectKey = null;
+      renderAccounts();
+      renderProjectList();
+      showProjectError(error instanceof Error ? error.message : 'Không thể lưu danh sách project.');
+      return false;
+    }
+    projectNames = nextNames;
+    revision++;
+    copyRequest++;
+    editingProjectKey = null;
+    renderAccounts();
+    renderProjectList();
+    setProjectMessage(successMessage);
+    return true;
+  }
+
+  function openProjectManager() {
+    projectOpener = manageProjectsButton;
+    editingProjectKey = null;
+    projectNames = loadProjectNames(window.localStorage);
+    projectError.textContent = '';
+    projectError.hidden = true;
+    projectMessage.textContent = '';
+    projectMessage.classList.remove('is-error');
+    renderProjectList();
+    if (!projectDialog.open) projectDialog.showModal();
+  }
+
+  function closeProjectManager() {
+    if (projectDialog.open) projectDialog.close();
+    editingProjectKey = null;
+    projectError.textContent = '';
+    projectError.hidden = true;
+    projectMessage.textContent = '';
+    projectMessage.classList.remove('is-error');
+    const target = projectOpener;
+    projectOpener = undefined;
+    if (alive && target) (target.isConnected ? target : manageProjectsButton).focus();
+  }
+
+  function onCreateProject(event: SubmitEvent) {
+    event.preventDefault();
+    const fresh = freshAccounts();
+    if (!fresh) return;
+    const names = loadProjectNames(window.localStorage);
+    projectNames = names;
+    try {
+      const nextNames = addProject(fresh, names, newProjectNameInput.value);
+      if (persistProjectUpdate(null, nextNames, 'Đã thêm project.')) newProjectNameInput.value = '';
+    } catch (error) {
+      showProjectError(error instanceof Error ? error.message : 'Không thể thêm project.');
+    }
+  }
+
+  function onProjectListClick(event: Event) {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button[data-project-action]');
+    if (!button || button.disabled) return;
+    const action = button.dataset.projectAction;
+    const key = button.dataset.projectKey ?? '';
+    if (action === 'rename') {
+      editingProjectKey = key;
+      renderProjectList();
+      projectList.querySelector<HTMLInputElement>('.project-rename-input')?.focus();
+      return;
+    }
+    if (action === 'cancel') {
+      editingProjectKey = null;
+      renderProjectList();
+      showProjectError('');
+      return;
+    }
+    if (action === 'save') {
+      const renameInput = button.closest<HTMLElement>('.project-row')
+        ?.querySelector<HTMLInputElement>('.project-rename-input');
+      if (!renameInput) return;
+      const fresh = freshAccounts();
+      if (!fresh) return;
+      const names = loadProjectNames(window.localStorage);
+      projectNames = names;
+      try {
+        const result = renameProject(fresh, names, key, renameInput.value);
+        if (selectedProjectKey === key) selectedProjectKey = projectGroupKey(renameInput.value);
+        persistProjectUpdate(result.accounts, result.projectNames, 'Đã đổi tên project.');
+      } catch (error) {
+        showProjectError(error instanceof Error ? error.message : 'Không thể đổi tên project.');
+      }
+      return;
+    }
+    if (action === 'delete') {
+      const group = projectGroups(accounts, projectNames)
+        .find((item) => item.key === key && item.name !== null);
+      if (!group?.name) return;
+      const confirmText = group.accounts.length
+        ? `Xoá project ${group.name}? ${group.accounts.length} tài khoản sẽ về Chưa phân loại.`
+        : `Xoá project ${group.name}?`;
+      if (!window.confirm(confirmText)) return;
+      const fresh = freshAccounts();
+      if (!fresh) return;
+      const names = loadProjectNames(window.localStorage);
+      projectNames = names;
+      const freshGroup = projectGroups(fresh, names).find((item) => item.key === key && item.name !== null);
+      if (!freshGroup?.name || freshGroup.accounts.length !== group.accounts.length) {
+        editingProjectKey = null;
+        renderProjectList();
+        showProjectError('Project đã thay đổi ở tab khác. Hãy kiểm tra lại trước khi xoá.');
+        return;
+      }
+      try {
+        const result = clearProject(fresh, names, key);
+        if (selectedProjectKey === key) selectedProjectKey = null;
+        persistProjectUpdate(result.accounts, result.projectNames, 'Đã xoá project.');
+      } catch (error) {
+        showProjectError(error instanceof Error ? error.message : 'Không thể xoá project.');
+      }
+    }
+  }
+
+  function onProjectDialogCancel(event: Event) {
+    event.preventDefault();
+    closeProjectManager();
+  }
+
   async function writeClipboard(text: string): Promise<boolean> {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard không được hỗ trợ.');
@@ -608,14 +967,14 @@ export function mountApp(root: HTMLElement): () => void {
   }
 
   async function onCopyExport() {
-    const ok = await writeClipboard(serializeExport(accounts));
+    const ok = await writeClipboard(serializeExport(accounts, undefined, projectNames));
     if (!alive) return;
     if (ok) setShareMessage('Đã copy JSON. Nội dung chứa secret, hãy giữ cẩn thận.');
     else setShareMessage('Không thể copy JSON. Hãy kiểm tra quyền clipboard, mở trang qua HTTPS và thử lại.', true);
   }
 
   async function onCopyShareLink() {
-    const result = await encodeShareLink(buildShareBaseUrl(window.location), accounts);
+    const result = await encodeShareLink(buildShareBaseUrl(window.location), accounts, undefined, projectNames);
     if (!alive) return;
     if (!result.ok) { setShareMessage(result.message, true); return; }
     const copied = await writeClipboard(result.url);
@@ -636,7 +995,7 @@ export function mountApp(root: HTMLElement): () => void {
   function onDownloadExport() {
     let url: string | undefined;
     try {
-      const blob = new Blob([serializeExport(accounts)], { type: 'application/json' });
+      const blob = new Blob([serializeExport(accounts, undefined, projectNames)], { type: 'application/json' });
       url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -654,7 +1013,9 @@ export function mountApp(root: HTMLElement): () => void {
     }
   }
 
-  function importEntries(entries: readonly AccountInput[], malformed: number): boolean {
+  function importEntries(
+    entries: readonly AccountInput[], malformed: number, importedNames: readonly string[] = [],
+  ): boolean {
     const fresh = freshAccounts();
     if (!fresh) {
       setShareMessage(readOnlyError || 'Dữ liệu vừa thay đổi ở tab khác. Hãy bấm Nhập lại.', true);
@@ -669,11 +1030,23 @@ export function mountApp(root: HTMLElement): () => void {
       setShareMessage('Không thể lưu dữ liệu nhập. Hãy kiểm tra quyền lưu và dung lượng trình duyệt.', true);
       return false;
     }
+    const mergedNames = mergeProjectNames(loadProjectNames(window.localStorage), importedNames);
+    let namesError = false;
+    if (JSON.stringify(mergedNames) !== JSON.stringify(projectNames)) {
+      try {
+        saveProjectNames(window.localStorage, mergedNames);
+        projectNames = mergedNames;
+        renderAccounts();
+      } catch {
+        namesError = true;
+      }
+    }
     const parts = [];
     if (added > 0) parts.push(`thêm ${added}`);
     parts.push(`bỏ qua ${duplicates} trùng`);
     if (invalidTotal > 0) parts.push(`${invalidTotal} dòng lỗi`);
-    setShareMessage(added > 0 ? `Đã nhập: ${parts.join(' · ')}.` : `Không có tài khoản mới: ${parts.join(' · ')}.`);
+    const summary = added > 0 ? `Đã nhập: ${parts.join(' · ')}.` : `Không có tài khoản mới: ${parts.join(' · ')}.`;
+    setShareMessage(namesError ? `${summary} Danh sách project chưa lưu được.` : summary, namesError);
     hideLinkPreview();
     updateShareAvailability();
     return true;
@@ -681,7 +1054,7 @@ export function mountApp(root: HTMLElement): () => void {
 
   function applyImportResult(result: Result<ParsedImport>) {
     if (!result.ok) { setShareMessage(result.message, true); return; }
-    importEntries(result.value.entries, result.value.malformed);
+    importEntries(result.value.entries, result.value.malformed, result.value.projectNames);
   }
 
   function shareHashFrom(text: string): string | null {
@@ -731,9 +1104,12 @@ export function mountApp(root: HTMLElement): () => void {
     }
   }
 
-  function previewLinkImport(entries: readonly AccountInput[], malformed: number) {
+  function previewLinkImport(
+    entries: readonly AccountInput[], malformed: number, importedNames: readonly string[] = [],
+  ) {
     pendingImport = [...entries];
     pendingMalformed = malformed;
+    pendingProjectNames = [...importedNames];
     let counter = 0;
     const result = mergeAccounts(accounts, entries, () => `preview-${++counter}`);
     if (!result.ok) {
@@ -765,14 +1141,14 @@ export function mountApp(root: HTMLElement): () => void {
     if (!alive) return;
     openShareDialog(shareButton);
     if (!result.ok) { setShareMessage(result.message, true); return; }
-    previewLinkImport(result.value.entries, result.value.malformed);
+    previewLinkImport(result.value.entries, result.value.malformed, result.value.projectNames);
     setShareMessage('Kiểm tra số lượng rồi chọn Nhập từ link để thêm vào trình duyệt này.');
     applyLinkButton.focus();
   }
 
   function onApplyLink() {
     if (!pendingImport) { setShareMessage('Không còn dữ liệu từ link để nhập.', true); return; }
-    importEntries(pendingImport, pendingMalformed);
+    importEntries(pendingImport, pendingMalformed, pendingProjectNames);
   }
 
   function onDismissLink() {
@@ -805,8 +1181,17 @@ export function mountApp(root: HTMLElement): () => void {
     void onFileChange();
   }
 
+  setPreference('collapsed');
+  setPreference('compact');
+  collapse.addEventListener('click', toggleSidebar);
+  expand.addEventListener('click', toggleSidebar);
+  compact.addEventListener('click', toggleCompact);
   const initial = readStorage();
-  if (initial.ok) { accounts = initial.accounts; renderAccounts(); }
+  if (initial.ok) {
+    accounts = initial.accounts;
+    projectNames = loadProjectNames(window.localStorage);
+    renderAccounts();
+  }
   else lockWrites(initial.message);
   addButton.addEventListener('click', beginAdd);
   closeButton.addEventListener('click', onCancel);
@@ -816,6 +1201,11 @@ export function mountApp(root: HTMLElement): () => void {
   window.addEventListener('storage', onStorage);
   window.addEventListener('focus', refreshClock);
   document.addEventListener('visibilitychange', refreshClock);
+  manageProjectsButton.addEventListener('click', openProjectManager);
+  closeProjectsButton.addEventListener('click', closeProjectManager);
+  projectDialog.addEventListener('cancel', onProjectDialogCancel);
+  createProjectForm.addEventListener('submit', onCreateProject);
+  projectList.addEventListener('click', onProjectListClick);
   shareButton.addEventListener('click', beginShare);
   closeShareButton.addEventListener('click', closeShareDialog);
   shareDialog.addEventListener('cancel', onShareCancel);
@@ -835,14 +1225,23 @@ export function mountApp(root: HTMLElement): () => void {
     revision++;
     copyRequest++;
     window.clearInterval(timer);
+    collapse.removeEventListener('click', toggleSidebar);
+    expand.removeEventListener('click', toggleSidebar);
+    compact.removeEventListener('click', toggleCompact);
     clearCopyFeedback();
     if (dialog.open) dialog.close();
     if (shareDialog.open) shareDialog.close();
+    if (projectDialog.open) projectDialog.close();
     addButton.removeEventListener('click', beginAdd);
     closeButton.removeEventListener('click', onCancel);
     dialog.removeEventListener('cancel', onDialogCancel);
     form.removeEventListener('submit', onSubmit);
     cancelButton.removeEventListener('click', onCancel);
+    manageProjectsButton.removeEventListener('click', openProjectManager);
+    closeProjectsButton.removeEventListener('click', closeProjectManager);
+    projectDialog.removeEventListener('cancel', onProjectDialogCancel);
+    createProjectForm.removeEventListener('submit', onCreateProject);
+    projectList.removeEventListener('click', onProjectListClick);
     shareButton.removeEventListener('click', beginShare);
     closeShareButton.removeEventListener('click', closeShareDialog);
     shareDialog.removeEventListener('cancel', onShareCancel);

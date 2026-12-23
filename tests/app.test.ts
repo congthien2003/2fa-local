@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountApp } from '../src/app';
 import { STORAGE_KEY, loadAccounts, saveAccounts } from '../src/accounts';
 import type { Account } from '../src/accounts';
+import { PROJECTS_STORAGE_KEY, loadProjectNames, saveProjectNames } from '../src/projects';
 import { decodeShareLink, encodeShareLink } from '../src/share';
 import { generateTotp } from '../src/totp';
 
@@ -308,12 +309,12 @@ describe('label UI and interaction feedback', () => {
     expect(root.querySelector('.account-label')).toBeNull();
   });
 
-  it('renders full label text without tooltips or a keyboard tab stop', () => {
+  it('renders full label text and a native tooltip without a keyboard tab stop', () => {
     const label = '<img src=x onerror=alert(1)>';
     mount([{ ...account, label }]);
     const badge = root.querySelector<HTMLElement>('.account-label')!;
     expect(badge.textContent).toBe(label);
-    expect(badge.hasAttribute('title')).toBe(false);
+    expect(badge.title).toBe(label);
     expect(badge.hasAttribute('tabindex')).toBe(false);
     expect(root.querySelector('.label-tooltip')).toBeNull();
     expect(root.querySelector('tbody img')).toBeNull();
@@ -652,61 +653,93 @@ describe('share dialog and import', () => {
   });
 });
 
-describe('project groups', () => {
+describe('project sidebar', () => {
   const projected = (id: string, project?: string, extra: Partial<Account> = {}): Account =>
     ({ id, email: `${id}@example.com`, secret: 'MY', ...(project ? { project } : {}), ...extra });
 
-  function groupToggles() {
-    return [...root.querySelectorAll<HTMLButtonElement>('.group-toggle')];
+  function sidebarButtons() {
+    return [...root.querySelectorAll<HTMLButtonElement>('.project-nav-item')];
   }
-  function accountRow(id: string) {
-    return root.querySelector<HTMLTableRowElement>(`tr[data-account-id="${id}"]`)!;
+  function sidebarButton(label: string) {
+    return sidebarButtons().find((b) => b.textContent?.startsWith(label)
+      || (label === 'Tất cả' && b.dataset.navKind === 'all'))!;
+  }
+  function shareText() {
+    return root.querySelector<HTMLTextAreaElement>('#import-text')!;
+  }
+  function openProjectManager() {
+    root.querySelector<HTMLButtonElement>('#manage-projects')!.click();
+    return root.querySelector<HTMLDialogElement>('.project-dialog')!;
+  }
+  function projectDialogRow(name: string) {
+    return [...root.querySelectorAll<HTMLElement>('.project-row')]
+      .find((r) => r.querySelector('.project-row-name')?.textContent === name
+        || r.querySelector<HTMLInputElement>('.project-rename-input')?.value === name)!;
   }
 
-  it('renders collapsible groups with the first group open and later groups collapsed', () => {
+  it('renders the sidebar with counts and all accounts flat by default', () => {
     mount([projected('a', 'Project A'), projected('b', 'project a'), projected('c', 'Project B'), projected('d')]);
-    const toggles = groupToggles();
-    expect(toggles.map((t) => t.textContent)).toEqual([
-      'Project A · 2 tài khoản', 'Project B · 1 tài khoản', 'Chưa phân loại · 1 tài khoản',
+    expect(sidebarButtons().map((b) => b.textContent)).toEqual([
+      '4 tài khoản', 'Project A2',
+      'Project B1', 'Chưa phân loại1',
     ]);
-    expect(toggles.map((t) => t.getAttribute('aria-expanded'))).toEqual(['true', 'false', 'false']);
-    expect(accountRow('a').hidden).toBe(false);
-    expect(accountRow('c').hidden).toBe(true);
-    expect(accountRow('d').hidden).toBe(true);
+    expect(sidebarButtons()[0].getAttribute('aria-current')).toBe('true');
+    expect(sidebarButtons()[0].getAttribute('aria-label')).toBe('Tất cả tài khoản · 4 tài khoản');
+    expect([...root.querySelectorAll('.project-count-badge')].map((b) => b.textContent)).toEqual(['2', '1', '1']);
+    expect(sidebarButton('Project A').getAttribute('aria-label')).toBe('Project A · 2 tài khoản');
+    expect([...root.querySelectorAll<HTMLTableRowElement>('tr[data-account-id]')].map((r) => r.dataset.accountId)).toEqual(['a', 'b', 'c', 'd']);
+    expect(root.querySelector('.group-toggle')).toBeNull();
   });
 
-  it('toggles a group in place and keeps the choice across re-renders in the session', async () => {
+  it('filters the flat list to the selected project and back', () => {
     mount([projected('a', 'Project A'), projected('c', 'Project B')]);
-    groupToggles()[1].click();
-    expect(groupToggles()[1].getAttribute('aria-expanded')).toBe('true');
-    expect(accountRow('c').hidden).toBe(false);
-    external([projected('a', 'Project A', { label: 'External' }), projected('c', 'Project B')]);
-    expect(accountRow('c').hidden).toBe(false);
-    dispose!(); dispose = mountApp(root);
-    expect(accountRow('c').hidden).toBe(true);
+    sidebarButton('Project B').click();
+    expect([...root.querySelectorAll<HTMLTableRowElement>('tr[data-account-id]')].map((r) => r.dataset.accountId)).toEqual(['c']);
+    expect(sidebarButton('Project B').getAttribute('aria-current')).toBe('true');
+    sidebarButton('Tất cả').click();
+    expect(root.querySelectorAll('tr[data-account-id]')).toHaveLength(2);
   });
 
-  it('adds and edits through the project field, moving accounts into the opened target group', async () => {
+  it('shows a registered empty project as selectable and filters to its empty state', () => {
+    saveProjectNames(localStorage, ['Empty']);
+    mount([projected('a', 'Project A')]);
+    expect(sidebarButton('Empty').textContent).toBe('Empty0');
+    sidebarButton('Empty').click();
+    expect(root.querySelectorAll('tr[data-account-id]')).toHaveLength(0);
+    expect(root.querySelector('tbody')!.textContent).toContain('Chưa có tài khoản trong project này');
+  });
+
+  it('omits the uncategorized entry when every account has a project', () => {
+    mount([projected('a', 'Project A')]);
+    expect(sidebarButtons().some((b) => b.textContent?.startsWith('Chưa phân loại'))).toBe(false);
+  });
+
+  it('falls back to all accounts when the selected derived project disappears', () => {
+    mount([projected('a', 'Project A'), projected('c', 'Project B')]);
+    sidebarButton('Project B').click();
+    external([projected('a', 'Project A')]);
+    expect(sidebarButton('Tất cả').getAttribute('aria-current')).toBe('true');
+    expect([...root.querySelectorAll<HTMLTableRowElement>('tr[data-account-id]')].map((r) => r.dataset.accountId)).toEqual(['a']);
+  });
+
+  it('adds an account into a registered empty project and selects that project', async () => {
+    saveProjectNames(localStorage, ['Empty']);
     mount([projected('a', 'Project A')]);
     button('+ Thêm tài khoản').click();
-    expect([...root.querySelectorAll<HTMLOptionElement>('#project-suggestions option')].map((o) => o.value)).toEqual(['Project A']);
-    input('email').value = 'new@example.com'; input('secret').value = 'MY'; input('project').value = 'Project B';
+    expect([...root.querySelectorAll<HTMLOptionElement>('#project-suggestions option')].map((o) => o.value)).toEqual(['Empty', 'Project A']);
+    input('email').value = 'new@example.com'; input('secret').value = 'MY'; input('project').value = 'Empty';
     root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
-    const added = [...root.querySelectorAll<HTMLTableRowElement>('tr[data-account-id]')]
-      .find((r) => r.textContent.includes('new@example.com'))!;
-    expect(added.dataset.groupKey).toBe('project b');
-    expect(added.hidden).toBe(false);
-    added.querySelector<HTMLButtonElement>('[aria-label^="Sửa"]')!.click();
-    expect(input('project').value).toBe('Project B');
+    expect(sidebarButton('Empty').getAttribute('aria-current')).toBe('true');
+    expect(sidebarButton('Empty').querySelector('.project-count-badge')?.textContent).toBe('1');
+    expect(root.querySelector('tbody')!.textContent).toContain('new@example.com');
+    root.querySelector<HTMLButtonElement>('tr[data-account-id] [aria-label^="Sửa"]')!.click();
+    expect(input('project').value).toBe('Empty');
     input('project').value = 'Project A';
     root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
-    const moved = [...root.querySelectorAll<HTMLTableRowElement>('tr[data-account-id]')]
-      .find((r) => r.textContent.includes('new@example.com'))!;
-    expect(moved.dataset.groupKey).toBe('project a');
-    expect(moved.hidden).toBe(false);
-    expect(loadAccounts(localStorage).ok).toBe(true);
+    expect(sidebarButton('Project A').getAttribute('aria-current')).toBe('true');
+    expect(root.querySelector('tbody')!.textContent).toContain('new@example.com');
   });
 
   it('focuses an invalid project and keeps the draft', async () => {
@@ -722,20 +755,11 @@ describe('project groups', () => {
     expect(input('project').value).toBe('x'.repeat(49));
   });
 
-  it('renders a markup-like project name as text', () => {
+  it('renders a markup-like project name as text in the sidebar', () => {
     mount([projected('a', '<img src=x onerror=alert(1)>')]);
-    expect(groupToggles()[0].textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(sidebarButtons().some((b) => b.textContent?.includes('<img src=x onerror=alert(1)>'))).toBe(true);
     expect(root.querySelector('tbody img')).toBeNull();
-  });
-
-  it('does not restore focus into a collapsed row after a re-render', () => {
-    mount([projected('a', 'Project A'), projected('c', 'Project B')]);
-    groupToggles()[1].click();
-    const editButton = accountRow('c').querySelector<HTMLButtonElement>('[aria-label^="Sửa"]')!;
-    editButton.focus();
-    groupToggles()[1].click();
-    external([projected('a', 'Project A'), projected('c', 'Project B', { label: 'External' })]);
-    expect(document.activeElement).toBe(root.querySelector('#add-account'));
+    expect(root.querySelector('.project-sidebar img')).toBeNull();
   });
 
   it('does not delete an account whose project changed during confirmation', () => {
@@ -747,5 +771,154 @@ describe('project groups', () => {
     root.querySelector<HTMLButtonElement>('[data-account-id="a"] [aria-label^="Xóa"]')!.click();
     expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [projected('a', 'Project B')] });
     expect(root.querySelector('#form-error')!.textContent).toContain('đã thay đổi');
+  });
+
+  it('imports registered project names even when every account is a duplicate', async () => {
+    mount([account]);
+    button('Chia sẻ').click();
+    shareText().value = JSON.stringify({
+      version: 1,
+      projects: ['Imported Empty'],
+      accounts: [{ email: account.email, secret: account.secret }],
+    });
+    button('Nhập từ nội dung').click();
+    await settle();
+    expect(loadProjectNames(localStorage)).toContain('Imported Empty');
+    expect(sidebarButton('Imported Empty').querySelector('.project-count-badge')?.textContent).toBe('0');
+  });
+
+  it('syncs sidebar changes from the projects storage key', () => {
+    mount([projected('a', 'Project A')]);
+    saveProjectNames(localStorage, ['External']);
+    window.dispatchEvent(new StorageEvent('storage', { key: PROJECTS_STORAGE_KEY, storageArea: localStorage }));
+    expect(sidebarButton('External').querySelector('.project-count-badge')?.textContent).toBe('0');
+  });
+
+  it('creates an empty project from the manager dialog', async () => {
+    mount([projected('a', 'Project A')]);
+    openProjectManager();
+    input('new-project-name').value = '  Fresh  ';
+    root.querySelector('#create-project-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(loadProjectNames(localStorage)).toEqual(['Fresh']);
+    expect(sidebarButton('Fresh').querySelector('.project-count-badge')?.textContent).toBe('0');
+    expect(input('new-project-name').value).toBe('');
+    expect(root.querySelector('#project-message')!.textContent).toContain('Đã thêm project');
+  });
+
+  it('rejects a duplicate new project name and keeps the draft', async () => {
+    mount([projected('a', 'Project A')]);
+    openProjectManager();
+    input('new-project-name').value = 'project a';
+    root.querySelector('#create-project-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(root.querySelector('#project-error')!.textContent).toContain('đã tồn tại');
+    expect(input('new-project-name').value).toBe('project a');
+    expect(loadProjectNames(localStorage)).toEqual([]);
+  });
+
+  it('renames a project everywhere and keeps the sidebar selection on it', async () => {
+    mount([projected('a', 'Project A'), projected('b', 'Project B')]);
+    sidebarButton('Project A').click();
+    openProjectManager();
+    projectDialogRow('Project A').querySelector<HTMLButtonElement>('[data-project-action="rename"]')!.click();
+    root.querySelector<HTMLInputElement>('.project-rename-input')!.value = 'Alpha';
+    root.querySelector<HTMLButtonElement>('[data-project-action="save"]')!.click();
+    await settle();
+    expect(loadAccounts(localStorage)).toMatchObject({ ok: true, accounts: [{ project: 'Alpha' }, { project: 'Project B' }] });
+    expect(loadProjectNames(localStorage)).toEqual(['Alpha']);
+    expect(sidebarButton('Alpha').getAttribute('aria-current')).toBe('true');
+    expect(root.querySelector('tbody')!.textContent).toContain('a@example.com');
+  });
+
+  it('rejects renaming to an existing project and keeps the editing draft', async () => {
+    mount([projected('a', 'Project A'), projected('b', 'Project B')]);
+    openProjectManager();
+    projectDialogRow('Project A').querySelector<HTMLButtonElement>('[data-project-action="rename"]')!.click();
+    root.querySelector<HTMLInputElement>('.project-rename-input')!.value = 'project b';
+    root.querySelector<HTMLButtonElement>('[data-project-action="save"]')!.click();
+    await settle();
+    expect(root.querySelector('#project-error')!.textContent).toContain('đã tồn tại');
+    expect(root.querySelector<HTMLInputElement>('.project-rename-input')!.value).toBe('project b');
+  });
+
+  it('deletes a project by returning its accounts to uncategorized without deleting them', async () => {
+    mount([projected('a', 'Project A'), projected('b', 'Project B')]);
+    sidebarButton('Project A').click();
+    openProjectManager();
+    projectDialogRow('Project A').querySelector<HTMLButtonElement>('[data-project-action="delete"]')!.click();
+    await settle();
+    expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [projected('a'), projected('b', 'Project B')] });
+    expect(sidebarButtons().some((btn) => btn.textContent?.startsWith('Project A'))).toBe(false);
+    expect(sidebarButton('Tất cả').getAttribute('aria-current')).toBe('true');
+    expect(sidebarButton('Chưa phân loại').querySelector('.project-count-badge')?.textContent).toBe('1');
+  });
+
+  it('keeps a project when deletion is cancelled', async () => {
+    mount([projected('a', 'Project A')]);
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    openProjectManager();
+    projectDialogRow('Project A').querySelector<HTMLButtonElement>('[data-project-action="delete"]')!.click();
+    await settle();
+    expect(sidebarButton('Project A').querySelector('.project-count-badge')?.textContent).toBe('1');
+  });
+
+  it('deletes an empty registered project without touching accounts', async () => {
+    saveProjectNames(localStorage, ['Empty']);
+    mount([projected('a', 'Project A')]);
+    openProjectManager();
+    projectDialogRow('Empty').querySelector<HTMLButtonElement>('[data-project-action="delete"]')!.click();
+    await settle();
+    expect(loadProjectNames(localStorage)).toEqual([]);
+    expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [projected('a', 'Project A')] });
+  });
+
+  it('renders a fixed OTP column with one chip per visible account', async () => {
+    mount([projected('a', 'Project A'), projected('b', 'Project B')]);
+    expect(root.querySelector('table colgroup .col-otp')).not.toBeNull();
+    expect(root.querySelectorAll('td.account-email')).toHaveLength(2);
+    expect(root.querySelectorAll('td.otp-cell')).toHaveLength(2);
+    expect(root.querySelector('th.otp-heading')?.textContent).toBe('MÃ OTP');
+    await settle();
+    const chip = root.querySelector<HTMLButtonElement>('.otp')!;
+    expect(chip.textContent?.trim()).toMatch(/^\d{3} \d{3}$/);
+  });
+
+  it('exports registered projects even when there are no accounts', async () => {
+    saveProjectNames(localStorage, ['Empty']);
+    mount([]);
+    button('Chia sẻ').click();
+    expect(root.querySelector<HTMLButtonElement>('#download-export')!.disabled).toBe(false);
+    button('Copy JSON').click();
+    await settle();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('"Empty"'));
+  });
+
+  it('does not clear a project when its accounts changed during deletion confirmation', async () => {
+    mount([projected('a', 'Project A')]);
+    openProjectManager();
+    vi.mocked(window.confirm).mockImplementationOnce(() => {
+      saveAccounts(localStorage, [projected('a', 'Project A'), projected('b', 'Project A')]);
+      return true;
+    });
+    projectDialogRow('Project A').querySelector<HTMLButtonElement>('[data-project-action="delete"]')!.click();
+    await settle();
+    expect(root.querySelector('#project-error')!.textContent).toContain('đã thay đổi');
+    expect(loadAccounts(localStorage)).toEqual({
+      ok: true,
+      accounts: [projected('a', 'Project A'), projected('b', 'Project A')],
+    });
+  });
+
+  it('reports a stale rename instead of overwriting another tab change', async () => {
+    mount([projected('a', 'Project A')]);
+    openProjectManager();
+    projectDialogRow('Project A').querySelector<HTMLButtonElement>('[data-project-action="rename"]')!.click();
+    saveAccounts(localStorage, [projected('a', 'Other')]);
+    root.querySelector<HTMLInputElement>('.project-rename-input')!.value = 'Alpha';
+    root.querySelector<HTMLButtonElement>('[data-project-action="save"]')!.click();
+    await settle();
+    expect(root.querySelector('#project-error')!.textContent).toContain('không còn tồn tại');
+    expect(loadAccounts(localStorage)).toEqual({ ok: true, accounts: [projected('a', 'Other')] });
   });
 });

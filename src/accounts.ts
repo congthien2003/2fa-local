@@ -1,8 +1,19 @@
 import { normalizeSecret } from './totp';
 
 export const STORAGE_KEY = '2fa-local.accounts.v1';
-export type Account = { id: string; email: string; secret: string; label?: string; project?: string };
-export type AccountInput = { email: string; secret: string; label?: string; project?: string };
+export const LABEL_COLORS = {
+  green: 'Xanh lá', blue: 'Xanh dương', orange: 'Cam', red: 'Đỏ',
+  purple: 'Tím', pink: 'Hồng', gray: 'Xám',
+} as const;
+type LabelColor = keyof typeof LABEL_COLORS;
+
+export function normalizeLabelColor(value: unknown): LabelColor | undefined {
+  return typeof value === 'string' && Object.hasOwn(LABEL_COLORS, value) && value !== 'green'
+    ? value as LabelColor : undefined;
+}
+
+export type Account = AccountInput & { id: string };
+export type AccountInput = { email: string; secret: string; label?: string; labelColor?: LabelColor; project?: string };
 export type LoadResult = { ok: true; accounts: Account[] } | { ok: false; message: string };
 
 export class AccountValidationError extends Error {
@@ -41,7 +52,17 @@ export function validateAccount(
   if (project && project.length > 48) {
     throw new AccountValidationError('Project tối đa 48 ký tự.', 'project');
   }
-  return { email, secret, ...(label ? { label } : {}), ...(project ? { project } : {}) };
+  return accountFields({ email, secret, label, labelColor: normalizeLabelColor(input.labelColor), project });
+}
+
+// Keep the same optional fields in browser storage, exports and share links.
+export function accountFields({ email, secret, label, labelColor, project }: AccountInput): AccountInput {
+  return {
+    email, secret,
+    ...(label && { label }),
+    ...(label && labelColor && { labelColor }),
+    ...(project && { project }),
+  };
 }
 
 export function addAccount(accounts: readonly Account[], input: AccountInput, id: string): Account[] {
@@ -84,6 +105,7 @@ export function loadAccounts(storage: Pick<Storage, 'getItem'>): LoadResult {
       if (accounts.some((account) => account.id === value.id)) throw new Error();
       const input = validateAccount({
         email: value.email, secret: value.secret,
+        labelColor: normalizeLabelColor(value.labelColor),
         label: value.label as string | undefined, project: value.project as string | undefined,
       }, accounts);
       accounts.push({ id: value.id, ...input });
@@ -101,7 +123,7 @@ export function saveAccounts(storage: Pick<Storage, 'setItem'>, accounts: readon
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify({
       version: 1,
-      accounts: accounts.map(({ id, email, secret, label, project }) => ({ id, email, secret, ...(label ? { label } : {}), ...(project ? { project } : {}) })),
+      accounts: accounts.map(account => ({ id: account.id, ...accountFields(account) })),
     }));
   } catch {
     throw new Error('Không thể lưu vào localStorage. Dữ liệu chưa được thay đổi; hãy kiểm tra quyền lưu và dung lượng trình duyệt.');
